@@ -1,7 +1,0 @@
-streamlit>=1.61.0
-pandas>=3.0.0
-numpy>=1.26
-torch>=2.13.0
-# Opzionale: necessario solo per allenare i modelli con TensorFlow.
-# Non ancora compatibile con Python 3.14 -> pip install tensorflow>=2.21.0
-# tensorflow>=2.21.0
