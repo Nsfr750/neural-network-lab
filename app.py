@@ -38,15 +38,12 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-
-
 @st.cache_resource
 def _bootstrap_db(path: str) -> bool:
     """Inizializza il database una sola volta per processo, non a ogni rerun."""
 
     init_db(Path(path))
     return True
-
 
 @st.cache_resource
 def _bootstrap_worker(path: str) -> bool:
@@ -55,21 +52,17 @@ def _bootstrap_worker(path: str) -> bool:
     ensure_worker(Path(path))
     return True
 
-
 _bootstrap_db(str(DB_PATH))
 _bootstrap_worker(str(DB_PATH))
-
 
 def set_page(page: str) -> None:
     st.session_state["page"] = page
     st.rerun()
 
-
 def flash(kind: str, message: str) -> None:
     """Memorizza un messaggio da mostrare dopo il prossimo st.rerun()."""
 
     st.session_state["flash"] = (kind, message)
-
 
 def show_flash() -> None:
     pending = st.session_state.pop("flash", None)
@@ -77,12 +70,10 @@ def show_flash() -> None:
         kind, message = pending
         getattr(st, kind)(message)
 
-
 def current_user() -> dict[str, Any]:
     """Utente autenticato (chiamare solo dopo il gate di autenticazione)."""
 
     return st.session_state["user"]
-
 
 def _owned(model: dict[str, Any] | None) -> bool:
     """True se il modello appartiene all'utente autenticato."""
@@ -96,7 +87,6 @@ def model_label(model: dict[str, Any]) -> str:
 
     return f"#{model['id']} · {model['name']} · {status_label(model['status'])}"
 
-
 def split_label(model: dict[str, Any]) -> str:
     """Ripartizione train/validation/test in percentuale, es. '70 / 15 / 15'."""
 
@@ -106,14 +96,12 @@ def split_label(model: dict[str, Any]) -> str:
     test_pct = round((0.15 if test is None else float(test)) * 100)
     return f"{100 - val_pct - test_pct} / {val_pct} / {test_pct}"
 
-
 def default_layers() -> list[dict[str, Any]]:
     return [
         {"name": "Input", "units": 8, "activation": "ReLU", "dropout": 0.0},
         {"name": "Hidden 01", "units": 16, "activation": "ReLU", "dropout": 0.1},
         {"name": "Output", "units": 2, "activation": "Softmax", "dropout": 0.0},
     ]
-
 
 def normalize_layers(raw_layers: Any) -> list[dict[str, Any]]:
     if hasattr(raw_layers, "to_dict"):
@@ -139,7 +127,6 @@ def normalize_layers(raw_layers: Any) -> list[dict[str, Any]]:
             }
         )
     return normalized
-
 
 def prepare_editor(model: dict[str, Any] | None = None) -> None:
     model_id = model["id"] if model else None
@@ -1354,7 +1341,6 @@ python -m streamlit run app.py --server.port 5000
 
 Ogni modello può usare un dataset sintetico generato a ogni training oppure un CSV caricato dalla pagina Dataset, con colonne feature e target selezionate nell'editor. I dati CSV sono standardizzati (z-score sul training set) prima dello split train/validation/test. Ogni run completato salva un checkpoint scaricabile: `.pt` per PyTorch, `.keras` per TensorFlow.
 """
-
 
 render_sidebar()
 show_flash()

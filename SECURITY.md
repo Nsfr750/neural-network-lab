@@ -9,7 +9,8 @@
 
 ## Segnalazione responsabile
 
-Non pubblicare vulnerabilità, credenziali o dati sensibili nelle issue pubbliche. Invia una segnalazione privata a [info@tuxxle.org](mailto:info@tuxxle.org) descrivendo:
+Non pubblicare vulnerabilità, credenziali o dati sensibili nelle issue pubbliche.
+Invia una segnalazione privata a [info@tuxxle.org](mailto:info@tuxxle.org) descrivendo:
 
 - versione dell'app;
 - sistema operativo e versione Python;
@@ -34,7 +35,7 @@ Neural Network Lab è pensato per l'uso locale o per un piccolo gruppo fidato. I
 
 ## Dipendenze
 
-Le dipendenze Python sono dichiarate in `requirements.txt`. Prima di una release controlla gli avvisi di sicurezza del resolver usato dall'ambiente e aggiorna le versioni compatibili.
+Le dipendenze Python sono dichiarate in `requirements.txt`.
 
 ## Privacy e dati
 
