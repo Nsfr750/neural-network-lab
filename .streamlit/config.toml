@@ -1,0 +1,16 @@
+[theme]
+base = "dark"
+primaryColor = "#8b5cf6"
+backgroundColor = "#090d16"
+secondaryBackgroundColor = "#111827"
+textColor = "#e5e7eb"
+font = "sans serif"
+
+[server]
+# App pensata per l'uso locale: ascolta solo su localhost.
+# Protezioni XSRF e CORS lasciate ai valori predefiniti (attive).
+address = "localhost"
+
+[browser]
+# Nessun dato inviato a servizi esterni (coerente con SECURITY.md).
+gatherUsageStats = false
