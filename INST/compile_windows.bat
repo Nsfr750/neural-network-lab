@@ -25,6 +25,22 @@ set PRODUCT=Neural Network Lab
 set COMPANY=Tuxxle
 set COPYRIGHT=© Copyright 2024-2026 Tuxxle - All rights reserved.
 set OUTDIR=INST\dist\windows
+set DEPSDIR=INST\build_deps
+
+REM Pulizia output/staging precedenti
+if exist "%OUTDIR%\launcher.dist" rmdir /s /q "%OUTDIR%\launcher.dist"
+if exist "%DEPSDIR%" rmdir /s /q "%DEPSDIR%"
+
+REM Dipendenze raccolte INTERPRETATE in staging: entrano nell'exe onefile
+REM sotto pylib/ (il launcher la aggiunge a sys.path). Solo il launcher e'
+REM compilato: streamlit/torch compilati dal backend zig abortivano a
+REM runtime (FAST_FAIL 0xc0000409 in ucrtbase dentro st.cache_resource).
+%PY% INST\collect_deps.py "%DEPSDIR%" streamlit pandas numpy torch onnx
+if errorlevel 1 (
+  echo.
+  echo COPIA DIPENDENZE FALLITA. Vedi i messaggi sopra.
+  exit /b 1
+)
 
 REM MODULI dell'app distribuiti come data: Streamlit esegue app.py a runtime.
 set APP_DATA=--include-data-files=app.py=app.py^
@@ -45,22 +61,23 @@ REM Icona Windows: serve un .ico (Nuitka non accetta .png).
 REM Per abilitarla: converti assets\icon.png in assets\icon.ico e togli REM.
 REM set ICON=--windows-icon-from-ico=assets\icon.ico
 
-REM Dipendenze distribuite INTERPRETATE (copiate da collect_deps.py nella
-REM dist): solo il launcher è compilato. --nofollow-import-to evita che
-REM Nuitka segua l'import di streamlit in launcher.py e lo compili (il codice
-REM streamlit compilato dal backend zig abortiva a runtime: FAST_FAIL
-REM 0xc0000409 in ucrtbase dentro st.cache_resource).
+REM --onefile: singolo neural-lab.exe. Le dipendenze di staging entrano nel
+REM payload sotto pylib/. Il tempdir spec in CACHE_DIR rende l'estrazione
+REM persistente per versione (altrimenti ~900 MB estratti ad OGNI avvio).
 %PY% -m nuitka ^
- --standalone ^
+ --onefile ^
  --assume-yes-for-downloads ^
  --show-progress ^
  --output-dir=%OUTDIR% ^
  --output-filename=neural-lab.exe ^
  --remove-output ^
+ --onefile-tempdir-spec="{CACHE_DIR}/{COMPANY}/{PRODUCT}/{VERSION}" ^
  --nofollow-import-to=streamlit ^
  --nofollow-import-to=torch ^
+ --include-data-dir="%DEPSDIR%"=pylib ^
  --windows-company-name="%COMPANY%" ^
  --windows-product-name="%PRODUCT%" ^
+ --windows-icon-from-ico="assets\icon.ico" ^
  --windows-file-version=%VERSION% ^
  --windows-product-version=%VERSION% ^
  --copyright="%COPYRIGHT%" ^
@@ -74,18 +91,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
-REM Copia nella dist i pacchetti interpretati (streamlit, torch, ...),
-REM la stdlib e i .pyd: sono gli stessi file della venv, eseguiti a runtime
-REM dal launcher compilato (vedi INST\launcher.py).
-%PY% INST\collect_deps.py "%OUTDIR%\launcher.dist" streamlit pandas numpy torch onnx
-
-if errorlevel 1 (
-  echo.
-  echo COPIA DIPENDENZE FALLITA. Vedi i messaggi sopra.
-  exit /b 1
-)
+rmdir /s /q "%DEPSDIR%"
 
 echo.
-echo Build completata: %OUTDIR%\launcher.dist\
+echo Build completata: %OUTDIR%\neural-lab.exe (singolo eseguibile)
+echo Al primo avvio estrae il payload in %%LOCALAPPDATA%%\%COMPANY%\%PRODUCT%\%VERSION%\
 echo Avvia neural-lab.exe — l'app si apre su http://127.0.0.1:8501
 endlocal

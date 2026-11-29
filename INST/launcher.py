@@ -57,7 +57,12 @@ def main() -> int:
             (SourcelessFileLoader, BYTECODE_SUFFIXES),
         ]
         app_dir0 = Path(sys.executable).resolve().parent
-        pkg_dirs = {str(app_dir0)} | {
+        # Nelle build onefile i pacchetti interpretati sono dentro ``pylib/``
+        # (vedi compile_windows.bat): va in sys.path come una site-packages.
+        pylib = app_dir0 / "pylib"
+        if pylib.is_dir():
+            sys.path.insert(0, str(pylib))
+        pkg_dirs = {str(app_dir0), str(pylib)} | {
             str(p.parent) for p in app_dir0.rglob("__init__.py")
         }
         for d in pkg_dirs:
