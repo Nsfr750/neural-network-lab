@@ -45,6 +45,11 @@ REM Icona Windows: serve un .ico (Nuitka non accetta .png).
 REM Per abilitarla: converti assets\icon.png in assets\icon.ico e togli REM.
 REM set ICON=--windows-icon-from-ico=assets\icon.ico
 
+REM Dipendenze distribuite INTERPRETATE (copiate da collect_deps.py nella
+REM dist): solo il launcher è compilato. --nofollow-import-to evita che
+REM Nuitka segua l'import di streamlit in launcher.py e lo compili (il codice
+REM streamlit compilato dal backend zig abortiva a runtime: FAST_FAIL
+REM 0xc0000409 in ucrtbase dentro st.cache_resource).
 %PY% -m nuitka ^
  --standalone ^
  --assume-yes-for-downloads ^
@@ -52,10 +57,8 @@ REM set ICON=--windows-icon-from-ico=assets\icon.ico
  --output-dir=%OUTDIR% ^
  --output-filename=neural-lab.exe ^
  --remove-output ^
- --include-package=streamlit ^
- --include-package-data=streamlit ^
- --include-package=torch ^
- --include-package-data=torch ^
+ --nofollow-import-to=streamlit ^
+ --nofollow-import-to=torch ^
  --windows-company-name="%COMPANY%" ^
  --windows-product-name="%PRODUCT%" ^
  --windows-file-version=%VERSION% ^
@@ -68,6 +71,17 @@ REM set ICON=--windows-icon-from-ico=assets\icon.ico
 if errorlevel 1 (
   echo.
   echo COMPILAZIONE FALLITA. Vedi i messaggi sopra.
+  exit /b 1
+)
+
+REM Copia nella dist i pacchetti interpretati (streamlit, torch, ...),
+REM la stdlib e i .pyd: sono gli stessi file della venv, eseguiti a runtime
+REM dal launcher compilato (vedi INST\launcher.py).
+%PY% INST\collect_deps.py "%OUTDIR%\launcher.dist" streamlit pandas numpy torch onnx
+
+if errorlevel 1 (
+  echo.
+  echo COPIA DIPENDENZE FALLITA. Vedi i messaggi sopra.
   exit /b 1
 )
 

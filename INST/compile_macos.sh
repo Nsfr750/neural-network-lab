@@ -47,6 +47,9 @@ APP_DATA=(
 # Per un bundle .app con icona serve un .icns:
 # converti assets/icon.png in assets/icon.icns e aggiungi:
 #   --macos-create-app-bundle --macos-app-icon=assets/icon.icns
+# Dipendenze distribuite INTERPRETATE (copiate da collect_deps.py nella
+# dist): solo il launcher è compilato. --nofollow-import-to evita che
+# Nuitka segua l'import di streamlit in launcher.py e lo compili.
 "$PYTHON" -m nuitka \
   --standalone \
   --assume-yes-for-downloads \
@@ -54,13 +57,17 @@ APP_DATA=(
   --output-dir="$OUTDIR" \
   --output-filename=neural-lab \
   --remove-output \
-  --include-package=streamlit \
-  --include-package-data=streamlit \
-  --include-package=torch \
-  --include-package-data=torch \
+  --nofollow-import-to=streamlit \
+  --nofollow-import-to=torch \
   --copyright="$COPYRIGHT" \
   "${APP_DATA[@]}" \
   INST/launcher.py
+
+# Copia nella dist i pacchetti interpretati (streamlit, torch, ...),
+# la stdlib e le estensioni: sono gli stessi file della venv, eseguiti a
+# runtime dal launcher compilato (vedi INST/launcher.py).
+"$PYTHON" INST/collect_deps.py "$OUTDIR/launcher.dist" \
+  streamlit pandas numpy torch onnx
 
 echo
 echo "Build completata: $OUTDIR/launcher.dist/"

@@ -37,19 +37,67 @@ def main() -> int:
             and "nuitka" not in getattr(h, "__name__", "").lower()
         ]
         sys.path_importer_cache.clear()
-        # I pacchetti già importati dall'embedded prima di main() tengono il
-        # loro __path__ interno (vuoto o inesistente): li epuriamo così il
-        # prossimo import li risolve da filesystem.
+        # Pre-popoliamo path_importer_cache con FileFinder standard per ogni
+        # directory di pacchetto presente su disco: gli hook Nuitka entrano in
+        # gioco solo su cache miss, quindi i submodule (es. ``http.cookies``,
+        # ``encodings.raw_unicode_escape``) si risolvono sempre da filesystem.
+        from importlib.machinery import (
+            BYTECODE_SUFFIXES,
+            EXTENSION_SUFFIXES,
+            SOURCE_SUFFIXES,
+            ExtensionFileLoader,
+            FileFinder,
+            SourceFileLoader,
+            SourcelessFileLoader,
+        )
+
+        loaders = [
+            (ExtensionFileLoader, EXTENSION_SUFFIXES),
+            (SourceFileLoader, SOURCE_SUFFIXES),
+            (SourcelessFileLoader, BYTECODE_SUFFIXES),
+        ]
+        app_dir0 = Path(sys.executable).resolve().parent
+        pkg_dirs = {str(app_dir0)} | {
+            str(p.parent) for p in app_dir0.rglob("__init__.py")
+        }
+        for d in pkg_dirs:
+            sys.path_importer_cache[d] = FileFinder(d, *loaders)
+        # Epuriamo OGNI pacchetto già importato prima di main(): quelli
+        # embedded (encodings, importlib, http, logging, ...) hanno __path__
+        # interni o loader Nuitka. Ri-risolvendoli da filesystem il mondo
+        # degli import diventa uniforme; i moduli non-package (os, sys, io,
+        # ...) restano embedded — istanza unica, nessun problema di identità.
+        evicted = [
+            name
+            for name, module in list(sys.modules.items())
+            if name != "__main__" and getattr(module, "__path__", None) is not None
+        ]
+        for name in evicted:
+            sys.modules.pop(name, None)
+        # Re-importiamo subito i pacchetti epurati: si ri-risolvono da
+        # filesystem e i loro __path__ puntano alle directory reali (già
+        # coperte dai FileFinder seedati sopra).
+        for name in evicted:
+            try:
+                __import__(name)
+            except Exception:
+                pass
+        # Submodule rimasti embedded (es. ``importlib.machinery``) sotto un
+        # parent re-importato non avrebbero l'attributo sul nuovo oggetto
+        # modulo — pkgutil/pydoc ci accedono come ``importlib.machinery``:
+        # ricolleghiamo esplicitamente gli attributi padre→figlio.
         for name, module in list(sys.modules.items()):
-            pkg_path = getattr(module, "__path__", None)
-            if pkg_path is None:
+            if "." not in name:
+                continue
+            parent_name, _, child = name.rpartition(".")
+            parent = sys.modules.get(parent_name)
+            if parent is None:
                 continue
             try:
-                paths = [Path(p) for p in pkg_path]
-            except TypeError:
-                paths = []
-            if not paths or any(not p.exists() for p in paths):
-                sys.modules.pop(name, None)
+                if getattr(parent, child, None) is not module:
+                    setattr(parent, child, module)
+            except Exception:
+                pass
 
     # In una build --standalone sys.executable è il binario compilato e
     # app.py è distribuita nella stessa cartella.

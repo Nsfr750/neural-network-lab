@@ -6,12 +6,27 @@ non richiede Python installato sulla macchina di destinazione.
 
 ## Come funziona
 
-Un'app Streamlit non può essere compilata direttamente: `app.py` viene
-eseguita a runtime dal runtime di Streamlit. Per questo si compila
-`launcher.py`, un piccolo entry point che invoca
-`streamlit run app.py` con le opzioni di produzione, e si distribuiscono i
-moduli dell'app (`app.py`, `auth.py`, `db.py`, …) e le risorse (`lang/`,
-`assets/`, `.streamlit/`) come data file accanto al binario.
+Architettura **"launcher compilato + dipendenze interpretate"**:
+
+- `launcher.py` è l'unico modulo compilato in nativo. Avvia
+  `streamlit run app.py` con le opzioni di produzione e, sotto Nuitka,
+  neutralizza il loader dei moduli compilati così che **tutto** il resto si
+  risolva da filesystem (vedi i commenti nel file per i dettagli su
+  `sys.meta_path`, `sys.path_hooks`, `sys.path_importer_cache` ed eviction
+  dei pacchetti embedded).
+- Le dipendenze (`streamlit`, `torch`, `pandas`, `numpy`, …), la stdlib
+  (`Lib/`) e le estensioni native (`DLLs/*.pyd`) vengono **copiate
+  interpretate** nella dist da `collect_deps.py` — sono gli stessi file
+  `.py` della `.venv`, eseguiti dall'interprete embedded nel binario.
+- I moduli dell'app (`app.py`, `auth.py`, `db.py`, …) e le risorse
+  (`lang/`, `assets/`, `.streamlit/`) sono data file accanto al binario.
+
+> Perché non compilare anche streamlit/torch? Con il backend C di ripiego
+> (zig, usato quando né MSVC né il gcc scaricato da Nuitka sono
+> disponibili) il codice Streamlit compilato abortiva a runtime:
+> `FAST_FAIL 0xc0000409` in `ucrtbase.dll` dentro `st.cache_resource`.
+> Inoltre compilare torch+streamlit richiedeva ~90 minuti; con il solo
+> launcher la build Nuitka dura ~2 minuti.
 
 La build produce:
 
@@ -20,7 +35,8 @@ INST/dist/<os>/launcher.dist/
 ├── neural-lab(.exe)    # binario compilato (il launcher)
 ├── app.py, *.py        # moduli dell'app (data file)
 ├── lang/  assets/  .streamlit/
-└── <librerie Python: streamlit, torch, pandas, …>
+├── Lib/  DLLs/         # stdlib ed estensioni (da collect_deps.py)
+└── streamlit/  torch/  pandas/  …   # pacchetti interpretati + .dist-info
 ```
 
 ## Prerequisiti
@@ -31,20 +47,22 @@ INST/dist/<os>/launcher.dist/
   `run_local.bat` che la crea e installa le dipendenze
 - `nuitka`, `ordered-set` e `zstandard` vengono installati
   automaticamente nella `.venv` al primo avvio degli script
-- **Windows**: Nuitka scarica automaticamente un compilatore C (gcc/minGW)
-  o usa MSVC se installato (`--assume-yes-for-downloads` è già impostato)
+- **Windows**: Nuitka scarica automaticamente un compilatore C
+  (`--assume-yes-for-downloads` è già impostato) o usa zig/MSVC se
+  disponibili
 - **Linux**: `gcc` o `clang` installati; `patchelf` per `--onefile`
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
 
 > **Attenzione**: la compilazione deve avvenire con lo stesso Python che
-> contiene le dipendenze dell'app (la `.venv`). Invocare `python -m
-> nuitka` con il Python di sistema fallisce con "failed to locate
-> package 'streamlit'" perché i pacchetti non sono visibili.
+> contiene le dipendenze dell'app (la `.venv`): i pacchetti copiati nella
+> dist vengono da lì, quindi devono essere installati (`pip install -r
+> requirements.txt`).
 
 ## Compilazione
 
 Eseguire lo script **dalla piattaforma di destinazione** — Nuitka non fa
-cross-compile:
+cross-compile e `collect_deps.py` copia i binari nativi della piattaforma
+corrente:
 
 | Piattaforma | Comando |
 | --- | --- |
@@ -57,17 +75,28 @@ Output rispettivamente in `INST/dist/windows/`, `INST/dist/linux/`,
 distribuire (zip/tar): si avvia `neural-lab` (o `neural-lab.exe`) e il
 browser si apre su `http://127.0.0.1:8501`.
 
+### `collect_deps.py`
+
+```text
+python INST/collect_deps.py <dist_dir> <pacchetto> [<pacchetto> ...]
+```
+
+Copia nella dist la **chiusura delle dipendenze** (via
+`importlib.metadata`, con valutazione dei marker di ambiente e top-level
+derivati dai record del wheel — serve per casi come `protobuf`→`google`),
+i `.dist-info` (necessari a `importlib.metadata.version()` usato da
+Streamlit), l'intera stdlib `Lib/` e `DLLs/*.pyd` (gli embedded di Nuitka
+coprono solo i moduli rilevati staticamente — es. `secrets`, `http.cookies`,
+`encodings.*` non ci sarebbero). I pacchetti non installati sono segnalati
+senza bloccare la build (`onnx` è opzionale).
+
 ## Note e avvertenze
 
-- **Dimensione**: l'app dipende da PyTorch (~2+ GB). La distribuzione
-  standalone sarà molto pesante; il flag `--include-package=torch` è
-  necessario perché `training.py`/`inference.py` lo importano dinamicamente
-  all'interno di funzioni. Se PyTorch non serve nella distribuzione si può
-  togliere e distribuire senza training (solo con checkpoint Keras), ma non è
-  lo scenario previsto.
-- **Prima compilazione lenta**: Nuitka compila C++ per ogni modulo; una
-  build completa con torch+streamlit può richiedere 30–90 minuti. Le build
-  successive sono più rapide grazie alla cache (`ccache`).
+- **Dimensione**: la dist include PyTorch interpretato (~2 GB con le
+  librerie native). Totale tipico ~800 MB–1 GB compresso a seconda della
+  piattaforma. Includere `onnx` nella lista solo se serve l'export ONNX.
+- **Build veloce**: solo `launcher.py` è compilato C++; il grosso del
+  tempo è la copia dei file.
 - **Icona Windows**: `--windows-icon-from-ico` accetta solo `.ico`; nel
   `.bat` è presente come commento — convertire `assets/icon.png` in
   `assets/icon.ico` e decommentare. Su macOS analogo con `.icns` e
@@ -81,6 +110,10 @@ browser si apre su `http://127.0.0.1:8501`.
   automaticamente.
 - **Dati utente**: `data/` (DB SQLite, dataset, checkpoint) NON è inclusa
   nel pacchetto — viene creata al primo avvio nella cartella del binario.
+- **Streamlit "agent skills"**: al primo avvio con browser, Streamlit 1.67
+  può creare `.agents/skills/` e `.claude/skills/` (symlink) nella
+  cartella della dist — sono le skill ufficiali per assistenti AI, si
+  possono cancellare senza conseguenze.
 - **Variante onefile**: aggiungere `--onefile` per un singolo eseguibile.
   Sconsigliato con torch (decompressione lenta ad ogni avvio e cartella
   temporanea multi-GB).
