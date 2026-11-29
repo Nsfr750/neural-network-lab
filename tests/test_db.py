@@ -218,6 +218,23 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("riavvio", jobs[running_id]["error"])
         self.assertEqual(jobs[queued_id]["status"], "queued")
 
+    def test_list_finished_jobs_scoped_to_user(self):
+        user = auth.create_user(self.path, "owner", "segreta")
+        other = auth.create_user(self.path, "other", "segreta")
+        model_id = db.save_model(self.path, _model(user_id=user))
+        other_id = db.save_model(self.path, _model(user_id=other))
+        model = db.get_model(self.path, model_id)
+        job_id = db.enqueue_training_job(self.path, model, "PyTorch")
+        db.enqueue_training_job(self.path, db.get_model(self.path, other_id), "PyTorch")
+        self.assertEqual(db.list_finished_jobs(self.path, user), [])
+        db.claim_next_queued_job(self.path)
+        db.finish_job(self.path, job_id, "completed")
+        jobs = db.list_finished_jobs(self.path, user)
+        self.assertEqual([j["id"] for j in jobs], [job_id])
+        self.assertEqual(jobs[0]["model_name"], "Test")
+        # Il job ancora in coda dell'altro utente non compare.
+        self.assertEqual(db.list_finished_jobs(self.path, other), [])
+
     def test_deleting_model_cascades_jobs(self):
         model_id = db.save_model(self.path, _model())
         db.enqueue_training_job(self.path, db.get_model(self.path, model_id), "PyTorch")

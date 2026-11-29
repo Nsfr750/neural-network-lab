@@ -1,3 +1,4 @@
+import importlib.util
 import sys
 import tempfile
 import unittest
@@ -189,6 +190,52 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(
             datasets.checkpoint_file(7, "TensorFlow").name, "job_7.keras"
         )
+
+    def test_csv_dataset_exposes_scaler_and_class_labels(self):
+        self._upload()
+        data = training._dataset(_model())
+        self.assertEqual(len(data["scaler_mean"]), 2)
+        self.assertEqual(len(data["scaler_std"]), 2)
+        # Le etichette seguono l'ordine alfabetico delle categorie.
+        self.assertEqual(data["class_labels"], ["no", "yes"])
+        metadata = training._dataset_metadata(data)
+        self.assertEqual(metadata["class_labels"], ["no", "yes"])
+        self.assertEqual(len(metadata["scaler_mean"]), 2)
+
+    def test_regression_dataset_has_no_class_labels(self):
+        self._upload(CSV_REGRESSION)
+        model = _model(
+            dataset_path="dataset_1.csv", task_type="Regressione",
+            feature_columns=["a", "b"], target_column="target", output_size=1,
+        )
+        data = training._dataset(model)
+        self.assertIn("scaler_mean", data)
+        self.assertNotIn("class_labels", data)
+
+
+@unittest.skipUnless(importlib.util.find_spec("torch"), "PyTorch non installato")
+class TorchCsvHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = Path(self._tmp.name) / "data" / "lab.db"
+        db.init_db(self.path)
+        self.user_id = auth.create_user(self.path, "csv-user", "segreta123")
+        self._datasets_dir = datasets.DATASETS_DIR
+        datasets.DATASETS_DIR = Path(self._tmp.name) / "datasets"
+        self.addCleanup(self._restore_dirs)
+
+    def _restore_dirs(self):
+        datasets.DATASETS_DIR = self._datasets_dir
+
+    def test_csv_run_records_scaler_and_labels_in_history(self):
+        datasets.save_uploaded_csv(
+            self.path, "test.csv", CSV_BINARY.encode("utf-8"), self.user_id
+        )
+        history = training.train_model(_model(), "PyTorch")
+        self.assertEqual(history["class_labels"], ["no", "yes"])
+        self.assertEqual(len(history["scaler_mean"]), 2)
+        self.assertEqual(len(history["scaler_std"]), 2)
 
 
 if __name__ == "__main__":

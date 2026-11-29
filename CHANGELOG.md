@@ -4,6 +4,18 @@ Tutte le modifiche rilevanti a Neural Network Lab sono documentate in questo fil
 
 Il formato segue una convenzione simile a [Keep a Changelog](https://keepachangelog.com/it-IT/1.0.0/) e il progetto usa il versionamento semantico.
 
+## [0.5.0] - 2026-11-29
+
+### Aggiunto
+
+- Ripresa del training da un checkpoint precedente: in "Allenamento" si può scegliere come pesi di partenza un run dello stesso framework (`resume_from` nello snapshot del job); l'ottimizzatore riparte comunque da zero.
+- Pagina "Inferenza": previsioni dai checkpoint dei run su valori inseriti a mano o su CSV, con probabilità e nomi delle classi originali per la classificazione.
+- I run su CSV registrano nelle metriche lo z-score del training (`scaler_mean`, `scaler_std`) e le etichette delle classi (`class_labels`), riusati in inferenza.
+- Notifiche toast in app per i job di training terminati (completati, falliti o annullati) mentre l'app è aperta.
+- Icona dell'app da `assets/icon.png`.
+- `inference.py` per caricare i checkpoint e produrre previsioni; `db.list_finished_jobs` per le notifiche.
+- Test per `worker.py` e il ciclo di vita dei job (`tests/test_worker.py`), per l'inferenza (`tests/test_inference.py`), per la ripresa da checkpoint e per i metadati del dataset.
+
 ## [0.4.0] - 2026-11-21
 
 ### Aggiunto

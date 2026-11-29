@@ -6,7 +6,7 @@ o script di packaging.
 """
 
 APP_NAME = "Neural Network Lab"
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 APP_VERSION = VERSION
 
 

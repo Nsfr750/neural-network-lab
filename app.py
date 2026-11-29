@@ -5,10 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 import datasets
+import inference
 from auth import MIN_PASSWORD_LENGTH, authenticate, create_user
 from db import (
     cancel_job,
@@ -18,12 +20,13 @@ from db import (
     get_model,
     init_db,
     list_datasets,
+    list_finished_jobs,
     list_models,
     list_training_jobs,
     list_training_runs,
     save_model,
 )
-from training import DEFAULT_BATCH_SIZE, REGRESSION_TASKS
+from training import DEFAULT_BATCH_SIZE, REGRESSION_TASKS, TrainingDependencyError
 from version import APP_VERSION, get_version_string
 from worker import ensure_worker
 
@@ -33,7 +36,7 @@ DB_PATH = APP_DIR / "data" / "neural_lab.db"
 
 st.set_page_config(
     page_title=get_version_string(),
-    page_icon="N",
+    page_icon=str(APP_DIR / "assets" / "icon.png"),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -69,6 +72,42 @@ def show_flash() -> None:
     if pending:
         kind, message = pending
         getattr(st, kind)(message)
+
+def _notify_finished_jobs() -> None:
+    """Toast per i job terminati e non ancora notificati in questa sessione.
+
+    Al primo accesso lo storico esistente viene solo marcato come visto: le
+    notifiche riguardano i job che terminano mentre l'app è aperta.
+    """
+
+    user = st.session_state.get("user")
+    if user is None:
+        return
+    jobs = list_finished_jobs(DB_PATH, user["id"])
+    seen = st.session_state.get("seen_finished_jobs")
+    if seen is None:
+        st.session_state["seen_finished_jobs"] = {job["id"] for job in jobs}
+        return
+    for job in reversed(jobs):  # ordine cronologico
+        if job["id"] in seen:
+            continue
+        seen.add(job["id"])
+        name = job.get("model_name") or f"modello #{job['model_id']}"
+        if job["status"] == "completed":
+            st.toast(
+                f"Training completato: {name} (job #{job['id']}).",
+                icon=":material/check_circle:",
+            )
+        elif job["status"] == "failed":
+            st.toast(
+                f"Training fallito: {name} (job #{job['id']}).",
+                icon=":material/error:",
+            )
+        else:
+            st.toast(
+                f"Training annullato: {name} (job #{job['id']}).",
+                icon=":material/cancel:",
+            )
 
 def current_user() -> dict[str, Any]:
     """Utente autenticato (chiamare solo dopo il gate di autenticazione)."""
@@ -217,7 +256,7 @@ def render_sidebar() -> None:
         st.sidebar.caption(f"UTENTE · {user['username'].upper()}")
         pages = [
             "Dashboard", "Nuovo modello", "Modelli salvati", "Dataset",
-            "Allenamento", "Confronto run", "Documentazione",
+            "Allenamento", "Confronto run", "Inferenza", "Documentazione",
         ]
         current = st.session_state.get("page", "Dashboard")
         if current not in pages:
@@ -970,12 +1009,48 @@ def render_training() -> None:
         )
     )
 
-    run_count = len(list_training_runs(DB_PATH, model["id"]))
+    runs = list_training_runs(DB_PATH, model["id"])
+    suffix = ".keras" if framework == "TensorFlow" else ".pt"
+    resumable = [
+        run
+        for run in runs
+        if run.get("checkpoint_path")
+        and Path(run["checkpoint_path"]).exists()
+        and Path(run["checkpoint_path"]).suffix == suffix
+    ]
+    resume_from: str | None = None
+    if resumable:
+        resume_options = {"Da zero (pesi casuali)": None}
+        resume_options.update(
+            {
+                f"Run #{run['id']} · {run['created_at'][:16].replace('T', ' ')}": run[
+                    "checkpoint_path"
+                ]
+                for run in resumable
+            }
+        )
+        resume_choice = st.selectbox(
+            "Pesi di partenza",
+            list(resume_options),
+            help=(
+                "Riprende i pesi di un checkpoint precedente invece di "
+                "inizializzarli casualmente; l'ottimizzatore riparte comunque "
+                "da zero. Sono elencati solo i run del framework selezionato."
+            ),
+        )
+        resume_from = resume_options[resume_choice]
+
+    run_count = len(runs)
     start_col, compare_col = st.columns([1.6, 1])
     if start_col.button(f"Accoda training con {framework}", type="primary"):
-        enqueue_training_job(DB_PATH, model, framework)
+        job_model = dict(model)
+        job_model["resume_from"] = resume_from
+        enqueue_training_job(DB_PATH, job_model, framework)
         # Il worker esegue in background: il pannello sotto mostra il progresso.
-        flash("success", f"Training accodato con {framework}.")
+        message = f"Training accodato con {framework}."
+        if resume_from:
+            message += f" Ripresa dai pesi di {Path(resume_from).name}."
+        flash("success", message)
         st.rerun()
     if compare_col.button(
         f"Confronta i run ({run_count})", disabled=run_count < 2, width="stretch"
@@ -1180,9 +1255,212 @@ def render_compare() -> None:
                     "Early stopping": config.get("early_stopping_patience"),
                     "Val %": round(float(config.get("validation_ratio") or 0) * 100),
                     "Test %": round(float(config.get("test_ratio") or 0) * 100),
+                    "Da checkpoint": "sì" if config.get("resume_from") else "no",
                 }
             )
         st.dataframe(pd.DataFrame(config_rows), hide_index=True, width="stretch")
+
+
+def _show_single_prediction(result: dict[str, Any], metrics: dict[str, Any]) -> None:
+    """Riepilogo della previsione per un singolo campione inserito a mano."""
+
+    kind = result["kind"]
+    labels = result.get("labels")
+    if kind == "regression":
+        values = np.asarray(result["raw"]).reshape(-1)
+        cols = st.columns(min(4, len(values)))
+        for index, value in enumerate(values):
+            cols[index % len(cols)].metric(f"Output {index + 1}", f"{value:.4f}")
+    elif kind == "binary":
+        probability = float(result["probabilities"][0])
+        label = labels[0] if labels else (
+            "Positiva" if int(result["predictions"][0]) else "Negativa"
+        )
+        cols = st.columns(2)
+        cols[0].metric("Probabilità classe positiva", f"{probability:.2%}")
+        cols[1].metric("Classe predetta", label)
+    else:
+        probabilities = result["probabilities"][0]
+        predicted = int(result["predictions"][0])
+        label = labels[0] if labels else str(predicted)
+        st.success(f"Classe predetta: **{label}** ({probabilities[predicted]:.2%})")
+        index = metrics.get("class_labels") or [
+            str(i) for i in range(len(probabilities))
+        ]
+        st.bar_chart(
+            pd.DataFrame({"Probabilità": probabilities}, index=index),
+            height=260,
+        )
+
+
+def _run_inference(
+    run: dict[str, Any],
+    config: dict[str, Any],
+    metrics: dict[str, Any],
+    rows: np.ndarray,
+    frame: pd.DataFrame | None = None,
+) -> None:
+    """Esegue la previsione e ne mostra il risultato (singolo o tabellare)."""
+
+    try:
+        result = inference.predict(
+            config,
+            run["framework"],
+            run["checkpoint_path"],
+            rows,
+            metrics,
+        )
+    except (ValueError, TrainingDependencyError) as error:
+        st.error(str(error))
+        return
+
+    if frame is None:
+        _show_single_prediction(result, metrics)
+        return
+
+    output = frame.copy()
+    if result["kind"] == "regression":
+        predictions = np.asarray(result["predictions"])
+        for index in range(predictions.shape[1]):
+            output[f"pred_{index + 1}"] = predictions[:, index]
+    else:
+        labels = result.get("labels")
+        output["prediction"] = (
+            labels if labels else result["predictions"]
+        )
+        probabilities = result["probabilities"]
+        output["probability"] = np.round(
+            probabilities
+            if result["kind"] == "binary"
+            else probabilities.max(axis=1),
+            4,
+        )
+    st.dataframe(output, width="stretch")
+    st.download_button(
+        "Scarica previsioni (CSV)",
+        data=output.to_csv(index=False),
+        file_name=f"predictions_run_{run['id']}.csv",
+        mime="text/csv",
+    )
+
+
+def render_inference() -> None:
+    models = list_models(DB_PATH, current_user()["id"])
+    render_header(
+        "Workspace / Inferenza",
+        "Previsioni da checkpoint",
+        "Carica i pesi di un run completato e calcola previsioni su nuovi dati.",
+    )
+    if not models:
+        st.info("Crea prima almeno un modello.")
+        return
+
+    labels = {model_label(m): m["id"] for m in models}
+    selected_id = st.session_state.get("selected_model_id", models[0]["id"])
+    default_index = max(0, next((i for i, m in enumerate(models) if m["id"] == selected_id), 0))
+    chosen_label = st.selectbox("Modello", list(labels.keys()), index=default_index)
+    model = get_model(DB_PATH, labels[chosen_label])
+    if not _owned(model):
+        st.error("Modello non disponibile per questo utente.")
+        return
+    st.session_state["selected_model_id"] = model["id"]
+
+    runs = [
+        run
+        for run in list_training_runs(DB_PATH, model["id"])
+        if run.get("checkpoint_path") and Path(run["checkpoint_path"]).exists()
+    ]
+    if not runs:
+        st.info("Nessun checkpoint disponibile: completa prima un training.")
+        if st.button("Vai ad Allenamento", type="primary"):
+            set_page("Allenamento")
+        return
+
+    run_labels = {
+        f"#{run['id']} · {run['created_at'][:16].replace('T', ' ')} · {run['framework']}": run
+        for run in runs
+    }
+    run = run_labels[st.selectbox("Checkpoint del run", list(run_labels))]
+    config = run["config"] or {}
+    metrics = run["metrics"] or {}
+    input_size = int(config.get("input_size") or model["input_size"])
+    feature_names = [str(c) for c in (config.get("feature_columns") or [])]
+    if len(feature_names) != input_size:
+        feature_names = [f"feature_{i + 1}" for i in range(input_size)]
+    st.caption(
+        f"{run['framework']} · {Path(run['checkpoint_path']).name} · "
+        f"{input_size} feature in ingresso"
+        + (" · z-score del training applicato" if metrics.get("scaler_mean") is not None else "")
+    )
+
+    mode = st.segmented_control(
+        "Sorgente dati", ["Valori manuali", "File CSV"], default="Valori manuali"
+    )
+    if mode == "Valori manuali":
+        with st.form("inference-manual"):
+            cols = st.columns(min(4, input_size))
+            values = [
+                cols[index % len(cols)].number_input(
+                    feature_names[index],
+                    value=0.0,
+                    format="%.6f",
+                    key=f"inference-feature-{index}",
+                )
+                for index in range(input_size)
+            ]
+            submitted = st.form_submit_button(
+                "Calcola previsione", type="primary"
+            )
+        if submitted:
+            _run_inference(
+                run, config, metrics, np.array([values], dtype="float32")
+            )
+    else:
+        uploaded = st.file_uploader(
+            "CSV con una riga per campione",
+            type=["csv"],
+            help=(
+                "Per i run su CSV devono essere presenti le colonne feature "
+                "originali; altrimenti vengono usate le prime colonne numeriche."
+            ),
+        )
+        if uploaded is None:
+            return
+        try:
+            frame = pd.read_csv(uploaded)
+        except Exception as error:  # noqa: BLE001 - CSV non leggibile
+            st.error(f"CSV non leggibile: {error}")
+            return
+        wanted = [str(c) for c in (config.get("feature_columns") or [])]
+        if wanted:
+            missing = [c for c in wanted if c not in frame.columns]
+            if missing:
+                st.error(f"Colonne mancanti nel CSV: {', '.join(missing)}")
+                return
+            features = frame[wanted]
+        else:
+            numeric = [
+                c
+                for c in frame.columns
+                if pd.api.types.is_numeric_dtype(frame[c])
+            ]
+            if len(numeric) < input_size:
+                st.error(
+                    f"Il CSV ha {len(numeric)} colonne numeriche ma il modello "
+                    f"ne attende {input_size}."
+                )
+                return
+            features = frame[numeric[:input_size]]
+        st.caption(f"Anteprima delle {len(features)} righe lette:")
+        st.dataframe(features.head(), width="stretch")
+        if st.button("Calcola previsioni", type="primary"):
+            _run_inference(
+                run,
+                config,
+                metrics,
+                features.to_numpy(dtype="float32"),
+                frame=frame,
+            )
 
 
 def render_documentation() -> None:
@@ -1208,8 +1486,9 @@ def render_documentation() -> None:
             - **Dashboard**: stato generale della libreria e accesso rapido agli ultimi modelli.
             - **Nuovo modello**: editor dell'identità, degli iperparametri e dello stack.
             - **Modelli salvati**: ricerca visuale, modifica, duplicazione ed eliminazione.
-            - **Allenamento**: training reale a mini-batch e grafici loss/accuracy.
+            - **Allenamento**: training reale a mini-batch e grafici loss/accuracy, anche riprendendo i pesi di un checkpoint.
             - **Confronto run**: tabella e grafici sovrapposti delle sessioni di training di un modello.
+            - **Inferenza**: previsioni dai checkpoint dei run su valori manuali o CSV.
             """
         )
     with tab_workflow:
@@ -1323,6 +1602,9 @@ python -m streamlit run app.py --server.port 5000
 - split train/validation/test, batch size, seed, device e early stopping configurabili;
 - grafici loss e accuracy con metriche di test, matrice di confusione e precision/recall/F1;
 - cronologia dei run per modello con pagina di confronto;
+- ripresa del training dai checkpoint dei run precedenti;
+- inferenza dai checkpoint su valori manuali o CSV;
+- notifiche in app per i job di training terminati;
 - documentazione integrata nell'interfaccia.
 
 ## Struttura
@@ -1332,6 +1614,7 @@ python -m streamlit run app.py --server.port 5000
 - `worker.py`: worker in background per i job di training;
 - `db.py`: schema e accesso SQLite;
 - `datasets.py`: import CSV, feature/target e checkpoint dei run;
+- `inference.py`: previsioni dai checkpoint dei run;
 - `training.py`: dataset sintetico o CSV e training PyTorch/TensorFlow;
 - `version.py`: nome e versione dell'app;
 - `data/neural_lab.db`: archivio creato al primo avvio;
@@ -1347,6 +1630,7 @@ show_flash()
 if st.session_state.get("user") is None:
     render_auth()
 else:
+    _notify_finished_jobs()
     page = st.session_state.get("page", "Dashboard")
     if page == "Dashboard":
         render_dashboard()
@@ -1360,5 +1644,7 @@ else:
         render_training()
     elif page == "Confronto run":
         render_compare()
+    elif page == "Inferenza":
+        render_inference()
     else:
         render_documentation()

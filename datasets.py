@@ -112,6 +112,16 @@ def count_classes(filename: str, column: str) -> int:
     return int(frame[column].nunique())
 
 
+def class_labels(filename: str, column: str) -> list[str]:
+    """Etichette delle classi del target, nell'ordine dei codici di encoding."""
+
+    import pandas as pd
+
+    frame = pd.read_csv(resolve_path(filename), usecols=[column])
+    categories = pd.Categorical(frame[column]).categories
+    return [str(value) for value in categories]
+
+
 def delete_dataset(db_path: Path, dataset_id: int) -> None:
     """Elimina metadati e file del dataset; i modelli perdono il riferimento."""
 
@@ -182,12 +192,21 @@ def load_csv_dataset(
     return features, targets
 
 
+def zscore_params(
+    features: np.ndarray, train_index: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Media e deviazione standard del training set, usate dallo z-score."""
+
+    mean = features[train_index].mean(axis=0)
+    std = features[train_index].std(axis=0)
+    std = np.where(std == 0, 1.0, std)
+    return mean, std
+
+
 def standardize(
     features: np.ndarray, train_index: np.ndarray
 ) -> np.ndarray:
     """Z-score con media/std del solo training set (evita data leakage)."""
 
-    mean = features[train_index].mean(axis=0)
-    std = features[train_index].std(axis=0)
-    std = np.where(std == 0, 1.0, std)
+    mean, std = zscore_params(features, train_index)
     return ((features - mean) / std).astype("float32")

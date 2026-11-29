@@ -1,6 +1,7 @@
 import importlib.util
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -161,6 +162,42 @@ def _check_history(test, history, epochs):
         test.assertTrue(all(math.isfinite(v) for v in history[key]))
 
 
+class DatasetMetadataTests(unittest.TestCase):
+    def test_metadata_converts_to_serializable_lists(self):
+        import numpy as np
+
+        data = {
+            "scaler_mean": np.array([1.0, 2.0]),
+            "scaler_std": np.array([0.5, 0.25]),
+            "class_labels": ["a", "b"],
+        }
+        metadata = training._dataset_metadata(data)
+        self.assertEqual(metadata["scaler_mean"], [1.0, 2.0])
+        self.assertEqual(metadata["scaler_std"], [0.5, 0.25])
+        self.assertEqual(metadata["class_labels"], ["a", "b"])
+
+    def test_metadata_is_empty_for_synthetic_datasets(self):
+        self.assertEqual(training._dataset_metadata(training._dataset(_model())), {})
+
+
+class ResumeValidationTests(unittest.TestCase):
+    def test_missing_checkpoint_is_rejected(self):
+        model = _model(resume_from="non_esiste.pt")
+        with self.assertRaises(ValueError):
+            training._validate_resume(model, "PyTorch")
+
+    def test_wrong_extension_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pesi.keras"
+            path.write_bytes(b"x")
+            model = _model(resume_from=str(path))
+            with self.assertRaises(ValueError):
+                training._validate_resume(model, "PyTorch")
+
+    def test_no_resume_returns_none(self):
+        self.assertIsNone(training._validate_resume(_model(), "PyTorch"))
+
+
 @unittest.skipUnless(importlib.util.find_spec("torch"), "PyTorch non installato")
 class TorchTrainingTests(unittest.TestCase):
     def test_all_task_kinds_train(self):
@@ -218,6 +255,29 @@ class TorchTrainingTests(unittest.TestCase):
             self.skipTest("CUDA disponibile in questo ambiente")
         with self.assertRaises(ValueError):
             training.train_model(_model(device="GPU", epochs=1), "PyTorch")
+
+    def test_resume_from_checkpoint_continues_training(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first.pt"
+            training.train_model(
+                _model(epochs=2), "PyTorch", checkpoint_path=str(first)
+            )
+            self.assertTrue(first.exists())
+            history = training.train_model(
+                _model(epochs=2, resume_from=str(first)), "PyTorch"
+            )
+            _check_history(self, history, 2)
+
+    def test_resume_with_different_architecture_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first.pt"
+            training.train_model(
+                _model(epochs=1), "PyTorch", checkpoint_path=str(first)
+            )
+            model = _model(input_size=8, resume_from=str(first))
+            model["layers"][0]["units"] = 8
+            with self.assertRaises(ValueError):
+                training.train_model(model, "PyTorch")
 
 
 @unittest.skipUnless(importlib.util.find_spec("tensorflow"), "TensorFlow non installato")

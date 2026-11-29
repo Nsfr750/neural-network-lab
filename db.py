@@ -86,6 +86,7 @@ _RUN_CONFIG_FIELDS = (
     "feature_columns",
     "target_column",
     "layers",
+    "resume_from",
 )
 
 
@@ -634,6 +635,30 @@ def list_training_jobs(db_path: Path, model_id: int) -> list[dict[str, Any]]:
             FROM training_jobs WHERE model_id = ? ORDER BY id DESC
             """,
             (model_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_finished_jobs(
+    db_path: Path, user_id: int, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Ultimi `limit` job terminati dei modelli di `user_id`, dal più recente.
+
+    Include il nome del modello per le notifiche in app.
+    """
+
+    with _connect(db_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT j.id, j.model_id, j.framework, j.status, j.error,
+                   j.finished_at, m.name AS model_name
+            FROM training_jobs j
+            JOIN models m ON m.id = j.model_id
+            WHERE m.user_id = ? AND j.status IN ('completed', 'failed', 'cancelled')
+            ORDER BY j.finished_at DESC, j.id DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
         ).fetchall()
     return [dict(row) for row in rows]
 

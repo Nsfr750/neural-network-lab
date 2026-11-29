@@ -151,10 +151,15 @@ def _dataset(model: dict[str, Any]) -> dict[str, np.ndarray]:
         raise ValueError(
             "Il dataset è troppo piccolo per la ripartizione configurata."
         )
+    # Z-score calcolato solo sul training set: niente leakage dal test.
+    # Media/std sono conservate nel risultato per applicare la stessa
+    # trasformazione in inferenza, insieme ai nomi delle classi del target.
+    mean, std = (
+        datasets.zscore_params(features, train_idx) if from_csv else (None, None)
+    )
     if from_csv:
-        # Z-score calcolato solo sul training set: niente leakage dal test.
-        features = datasets.standardize(features, train_idx)
-    return {
+        features = ((features - mean) / std).astype("float32")
+    result = {
         "x_train": features[train_idx],
         "x_val": features[val_idx],
         "x_test": features[test_idx],
@@ -162,6 +167,55 @@ def _dataset(model: dict[str, Any]) -> dict[str, np.ndarray]:
         "y_val": targets[val_idx],
         "y_test": targets[test_idx],
     }
+    if from_csv:
+        result["scaler_mean"] = mean
+        result["scaler_std"] = std
+        if kind != "regression":
+            result["class_labels"] = datasets.class_labels(
+                model["dataset_path"], str(model["target_column"])
+            )
+    return result
+
+
+def _dataset_metadata(data: dict[str, Any]) -> dict[str, Any]:
+    """Metadati serializzabili del dataset (scaler z-score, nomi delle classi).
+
+    Vengono allegati alle metriche del run: l'inferenza li usa per riprodurre
+    la standardizzazione del training e per mostrare le etichette originali.
+    """
+
+    metadata: dict[str, Any] = {}
+    for key in ("scaler_mean", "scaler_std", "class_labels"):
+        if key in data:
+            value = data[key]
+            metadata[key] = (
+                value.tolist() if hasattr(value, "tolist") else list(value)
+            )
+    return metadata
+
+
+def _validate_resume(model: dict[str, Any], framework: str) -> Path | None:
+    """Percorso del checkpoint da cui riprendere i pesi, o None.
+
+    Solleva ValueError se il file non esiste più o l'estensione non corrisponde
+    al framework richiesto (`.pt` PyTorch, `.keras` TensorFlow).
+    """
+
+    resume = model.get("resume_from")
+    if not resume:
+        return None
+    path = Path(str(resume))
+    expected = ".keras" if framework == "TensorFlow" else ".pt"
+    if not path.exists():
+        raise ValueError(
+            f"Il checkpoint di partenza non esiste più: {path.name}"
+        )
+    if path.suffix != expected:
+        raise ValueError(
+            f"Il checkpoint {path.name} non è compatibile con {framework} "
+            f"(estensione attesa {expected})."
+        )
+    return path
 
 
 def _layer_specs(model: dict[str, Any]) -> list[tuple[int, int, str, float]]:
@@ -283,6 +337,21 @@ def _torch_classes(torch: Any, network: Any, x: Any, kind: str) -> np.ndarray:
     return preds.reshape(-1).cpu().numpy()
 
 
+def _torch_network(
+    torch: Any, specs: list[tuple[int, int, str, float]]
+) -> Any:
+    """MLP PyTorch (Sequential) dalle specifiche (in, out, attivazione, dropout)."""
+
+    network_layers: list[Any] = []
+    for index, (input_size, units, activation, dropout) in enumerate(specs):
+        network_layers.append(torch.nn.Linear(input_size, units))
+        if index < len(specs) - 1:
+            network_layers.append(_activation_torch(torch, activation))
+            if dropout > 0:
+                network_layers.append(torch.nn.Dropout(dropout))
+    return torch.nn.Sequential(*network_layers)
+
+
 def _torch_device(torch: Any, model: dict[str, Any]) -> Any:
     """Risolve il device richiesto: 'Auto' usa la GPU se disponibile."""
 
@@ -318,14 +387,17 @@ def _torch_training(
     device = _torch_device(torch, model)
 
     specs = _layer_specs(model)
-    network_layers: list[Any] = []
-    for index, (input_size, units, activation, dropout) in enumerate(specs):
-        network_layers.append(torch.nn.Linear(input_size, units))
-        if index < len(specs) - 1:
-            network_layers.append(_activation_torch(torch, activation))
-            if dropout > 0:
-                network_layers.append(torch.nn.Dropout(dropout))
-    network = torch.nn.Sequential(*network_layers).to(device)
+    network = _torch_network(torch, specs).to(device)
+    resume = _validate_resume(model, "PyTorch")
+    if resume is not None:
+        try:
+            state = torch.load(str(resume), map_location=device)
+            network.load_state_dict(state)
+        except Exception as error:
+            raise ValueError(
+                "Il checkpoint di partenza non è compatibile con "
+                f"l'architettura del modello: {error}"
+            ) from error
 
     optimizer_type = {
         "Adam": torch.optim.Adam,
@@ -419,6 +491,7 @@ def _torch_training(
         # Salva lo state_dict dopo il ripristino dei pesi migliori.
         Path(checkpoint_path).parent.mkdir(parents=True, exist_ok=True)
         torch.save(network.state_dict(), str(checkpoint_path))
+    history.update(_dataset_metadata(data))
     return history
 
 
@@ -472,6 +545,21 @@ def _tensorflow_device(tf: Any, model: dict[str, Any]) -> str:
     return "/GPU:0" if has_gpu else "/CPU:0"
 
 
+def _tensorflow_network(
+    tf: Any, specs: list[tuple[int, int, str, float]]
+) -> Any:
+    """MLP Keras (Sequential) dalle specifiche (in, out, attivazione, dropout)."""
+
+    network_layers: list[Any] = [tf.keras.layers.Input(shape=(specs[0][0],))]
+    for index, (_, units, activation, dropout) in enumerate(specs):
+        network_layers.append(tf.keras.layers.Dense(units))
+        if index < len(specs) - 1:
+            network_layers.append(_activation_tensorflow(tf, activation))
+            if dropout > 0:
+                network_layers.append(tf.keras.layers.Dropout(dropout))
+    return tf.keras.Sequential(network_layers)
+
+
 def _tensorflow_training(
     model: dict[str, Any],
     callback: TrainingCallback | None,
@@ -493,14 +581,19 @@ def _tensorflow_training(
     tf_device = _tensorflow_device(tf, model)
 
     specs = _layer_specs(model)
-    network_layers: list[Any] = [tf.keras.layers.Input(shape=(specs[0][0],))]
-    for index, (_, units, activation, dropout) in enumerate(specs):
-        network_layers.append(tf.keras.layers.Dense(units))
-        if index < len(specs) - 1:
-            network_layers.append(_activation_tensorflow(tf, activation))
-            if dropout > 0:
-                network_layers.append(tf.keras.layers.Dropout(dropout))
-    network = tf.keras.Sequential(network_layers)
+    network = _tensorflow_network(tf, specs)
+    resume = _validate_resume(model, "TensorFlow")
+    if resume is not None:
+        # Il .keras contiene il modello completo: i pesi vengono copiati nella
+        # rete appena costruita, che mantiene ottimizzatore e config attuali.
+        try:
+            loaded = tf.keras.models.load_model(str(resume))
+            network.set_weights(loaded.get_weights())
+        except Exception as error:
+            raise ValueError(
+                "Il checkpoint di partenza non è compatibile con "
+                f"l'architettura del modello: {error}"
+            ) from error
 
     optimizer_type = {
         "Adam": tf.keras.optimizers.Adam,
@@ -589,6 +682,7 @@ def _tensorflow_training(
         # Salva il modello completo (.keras) dopo il ripristino dei pesi migliori.
         Path(checkpoint_path).parent.mkdir(parents=True, exist_ok=True)
         network.save(str(checkpoint_path))
+    history.update(_dataset_metadata(data))
     return history
 
 

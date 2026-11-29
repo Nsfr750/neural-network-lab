@@ -5,13 +5,14 @@ Legenda: `[ ]` da fare · `[x]` completato.
 
 ## Priorità alta
 
-- [ ] Ripresa del training da un checkpoint esistente (`.pt` / `.keras`) invece di ripartire sempre da zero.
-- [ ] Pagina di inferenza: caricare un checkpoint e fare previsioni su nuovi dati (CSV o input manuale).
-- [ ] Notifica in app al completamento/fallimento di un job di training in coda.
-- [ ] Copertura dei test per `worker.py` e per il ciclo di vita dei job (queued → running → completed/cancelled).
+- [x] Ripresa del training da un checkpoint esistente (`.pt` / `.keras`) invece di ripartire sempre da zero.
+- [x] Pagina di inferenza: caricare un checkpoint e fare previsioni su nuovi dati (CSV o input manuale).
+- [x] Notifica in app al completamento/fallimento di un job di training in coda.
+- [x] Copertura dei test per `worker.py` e per il ciclo di vita dei job (queued → running → completed/cancelled).
 
 ## Funzionalità
 
+- [ ] Internazionalizzazione dell'interfaccia (IT/EN).
 - [ ] Architetture oltre l'MLP: convoluzionali (CNN) per dati immagine e ricorrenti (RNN/LSTM) per serie temporali.
 - [ ] Ricerca degli iperparametri (grid/random search) sfruttando la coda dei job.
 - [ ] Data augmentation e gestione delle colonne non numeriche (one-hot encoding) nei dataset CSV.
@@ -38,4 +39,4 @@ Legenda: `[ ]` da fare · `[x]` completato.
 - [ ] Supporto a dataset da URL o da formato Parquet.
 - [ ] Scheduler per il riallenamento periodico dei modelli.
 - [ ] Compilazione con Nuitka per la distribuzione standalone.
-- [ ] Internazionalizzazione dell'interfaccia (IT/EN).
+
