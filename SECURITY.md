@@ -4,8 +4,9 @@
 
 | Versione | Supporto sicurezza |
 | --- | --- |
-| `0.4.x` | Supportata |
-| `< 0.4.0` | Non supportata |
+| `0.6.x` | Supportata |
+| `0.5.x` | Solo correzioni critiche |
+| `< 0.5.0` | Non supportata |
 
 ## Segnalazione responsabile
 
@@ -28,14 +29,15 @@ Neural Network Lab è pensato per l'uso locale o per un piccolo gruppo fidato. I
 - L'isolamento tra utenti è applicativo (`user_id` sui modelli e filtri nelle query): non protegge da chi può modificare il codice o accedere direttamente al file del database.
 - Le password non sono mai salvate in chiaro, ma `data/neural_lab.db` contiene gli hash: non pubblicarlo né includerlo in condivisioni o backup non protetti.
 - I job di training girano in un thread del processo dell'app: con utenti non fidati o dataset grandi è necessario un isolamento a processo separato.
+- I checkpoint in `data/checkpoints/` sono artefatti deserializzati (`torch.load` per `.pt`, `tf.keras.models.load_model` per `.keras`, grafi `.onnx`): inferenza e ripresa devono caricare solo file prodotti dall'app — non caricare checkpoint di provenienza ignota perché la deserializzazione può eseguire codice arbitrario.
+- I CSV caricati finiscono in `data/datasets/` e sono letti con pandas prima del training o dell'inferenza: valida dimensioni, tipo e formato prima di importarli; i nomi di colonna e i valori categorici finiscono nelle metriche dei run (`feature_categories`, `class_labels`), quindi non inserire dati sensibili nelle intestazioni.
 - Non inserire API key, password o token nei campi descrittivi del modello.
 - Non eseguire file o codice Python ricevuto da dataset senza validazione.
-- Valida dimensioni, tipo e formato dei dataset prima di collegarli al training.
 - Mantieni le dipendenze aggiornate, soprattutto PyTorch, TensorFlow, Streamlit e Pandas.
 
 ## Dipendenze
 
-Le dipendenze Python sono dichiarate in `requirements.txt`.
+Le dipendenze Python obbligatorie sono dichiarate in `requirements.txt`; TensorFlow e `onnx` sono opzionali e commentati (necessari rispettivamente per il training TensorFlow e l'export ONNX).
 
 ## Privacy e dati
 

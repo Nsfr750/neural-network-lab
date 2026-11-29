@@ -58,6 +58,7 @@ neural-network-lab/
 ├── requirements.txt            # Dipendenze Python
 ├── docs/ARCHITETTURA.md        # Note tecniche ed estensioni
 ├── docs/DEVELOPMENT.md         # Guida per sviluppatori
+├── docs/STRUCT.md              # Mappa della struttura del progetto
 ├── LICENSE                     # GNU GPL v3
 ├── CHANGELOG.md                # Storico delle versioni
 ├── TO_DO.md                    # Attività pianificate
