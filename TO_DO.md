@@ -40,4 +40,3 @@ Legenda: `[ ]` da fare · `[x]` completato.
 - [ ] Dataset di immagini e layer Conv2D per reti convoluzionali su immagini.
 - [ ] Random search e criteri di early-stop per la ricerca degli iperparametri.
 - [ ] Scheduler per il riallenamento periodico dei modelli.
-- [ ] Compilazione con Nuitka per la distribuzione standalone.
