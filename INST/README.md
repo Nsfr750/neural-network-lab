@@ -1,8 +1,11 @@
 # INST — Compilazione e distribuzione standalone
 
 Script per compilare **Neural Network Lab** in un binario standalone con
-[Nuitka](https://nuitka.net/). Il risultato è una cartella distribuibile che
-non richiede Python installato sulla macchina di destinazione.
+[Nuitka](https://nuitka.net/). Il risultato non richiede Python installato
+sulla macchina di destinazione:
+
+- **Windows**: `neural-lab.exe` **singolo file** (`--onefile`, ~160 MB);
+- **Linux/macOS**: cartella `launcher.dist/` distribuibile (`--standalone`).
 
 ## Come funziona
 
@@ -16,8 +19,8 @@ Architettura **"launcher compilato + dipendenze interpretate"**:
   dei pacchetti embedded).
 - Le dipendenze (`streamlit`, `torch`, `pandas`, `numpy`, …), la stdlib
   (`Lib/`) e le estensioni native (`DLLs/*.pyd`) vengono **copiate
-  interpretate** nella dist da `collect_deps.py` — sono gli stessi file
-  `.py` della `.venv`, eseguiti dall'interprete embedded nel binario.
+  interpretate** da `collect_deps.py` — sono gli stessi file `.py` della
+  `.venv`, eseguiti dall'interprete embedded nel binario.
 - I moduli dell'app (`app.py`, `auth.py`, `db.py`, …) e le risorse
   (`lang/`, `assets/`, `.streamlit/`) sono data file accanto al binario.
 
@@ -28,15 +31,34 @@ Architettura **"launcher compilato + dipendenze interpretate"**:
 > Inoltre compilare torch+streamlit richiedeva ~90 minuti; con il solo
 > launcher la build Nuitka dura ~2 minuti.
 
-La build produce:
+### Layout Windows (`--onefile`)
+
+```text
+INST/dist/windows/neural-lab.exe   # singolo eseguibile (~160 MB)
+```
+
+Le dipendenze vengono raccolte in `INST/build_deps/` **prima** della build
+ed entrano nel payload dell'exe sotto `pylib/` (il launcher la mette in
+`sys.path`). Attenzione: `--include-data-dir` copia solo file "non-code"
+(esclude `.py`, `.pyd`, `.dll`) — i file di codice vanno inclusi con la
+forma ricorsiva `--include-data-files=SRC="pylib/"="**/*.py"` (e `*.pyd`,
+`*.dll`).
+
+All'avvio l'exe si auto-estrae in
+`%LOCALAPPDATA%\Tuxxle\Neural Network Lab\<VERSION>\`
+(`--onefile-tempdir-spec={CACHE_DIR}/{COMPANY}/{PRODUCT}/{VERSION}`):
+il primo avvio estrae ~890 MB (qualche decina di secondi), i successivi
+riusano la cache e partono subito. Ad ogni nuova versione la cartella
+cambia e viene ri-estratta.
+
+### Layout Linux/macOS (`--standalone`)
 
 ```text
 INST/dist/<os>/launcher.dist/
-├── neural-lab(.exe)    # binario compilato (il launcher)
+├── neural-lab          # binario compilato (il launcher)
 ├── app.py, *.py        # moduli dell'app (data file)
 ├── lang/  assets/  .streamlit/
-├── Lib/  DLLs/         # stdlib ed estensioni (da collect_deps.py)
-└── streamlit/  torch/  pandas/  …   # pacchetti interpretati + .dist-info
+└── streamlit/  torch/  … + Lib/  *.so   # pacchetti+stdlib interpretati
 ```
 
 ## Prerequisiti
@@ -70,10 +92,11 @@ corrente:
 | Linux | `bash INST/compile_linux.sh` |
 | macOS | `bash INST/compile_macos.sh` |
 
-Output rispettivamente in `INST/dist/windows/`, `INST/dist/linux/`,
-`INST/dist/macos/`. La cartella `launcher.dist/` è il pacchetto da
-distribuire (zip/tar): si avvia `neural-lab` (o `neural-lab.exe`) e il
-browser si apre su `http://127.0.0.1:8501`.
+Output rispettivamente in `INST/dist/windows/` (singolo `neural-lab.exe`),
+`INST/dist/linux/launcher.dist/`, `INST/dist/macos/launcher.dist/`.
+Su Windows si distribuisce l'exe così com'è; su Linux/macOS si archivia la
+cartella `launcher.dist/` (tar/zip). Si avvia `neural-lab` e il browser si
+apre su `http://127.0.0.1:8501`.
 
 ### `collect_deps.py`
 
@@ -92,11 +115,11 @@ senza bloccare la build (`onnx` è opzionale).
 
 ## Note e avvertenze
 
-- **Dimensione**: la dist include PyTorch interpretato (~2 GB con le
-  librerie native). Totale tipico ~800 MB–1 GB compresso a seconda della
-  piattaforma. Includere `onnx` nella lista solo se serve l'export ONNX.
+- **Dimensione**: il payload include PyTorch interpretato (~890 MB non
+  compresso); l'exe onefile risulta ~160 MB e si auto-estrae al primo
+  avvio. Includere `onnx` nella lista solo se serve l'export ONNX.
 - **Build veloce**: solo `launcher.py` è compilato C++; il grosso del
-  tempo è la copia dei file.
+  tempo è la raccolta dei file e la compressione del payload onefile.
 - **Icona Windows**: `--windows-icon-from-ico` accetta solo `.ico`; nel
   `.bat` è presente come commento — convertire `assets/icon.png` in
   `assets/icon.ico` e decommentare. Su macOS analogo con `.icns` e
@@ -108,15 +131,14 @@ senza bloccare la build (`onnx` è opzionale).
   passano a `--windows-file-version` / `--windows-product-version`;
   aggiornando `version.py` i metadati del binario seguono
   automaticamente.
-- **Dati utente**: `data/` (DB SQLite, dataset, checkpoint) NON è inclusa
-  nel pacchetto — viene creata al primo avvio nella cartella del binario.
 - **Streamlit "agent skills"**: al primo avvio con browser, Streamlit 1.67
   può creare `.agents/skills/` e `.claude/skills/` (symlink) nella
-  cartella della dist — sono le skill ufficiali per assistenti AI, si
+  cartella di estrazione — sono le skill ufficiali per assistenti AI, si
   possono cancellare senza conseguenze.
-- **Variante onefile**: aggiungere `--onefile` per un singolo eseguibile.
-  Sconsigliato con torch (decompressione lenta ad ogni avvio e cartella
-  temporanea multi-GB).
+- **Dati utente**: `data/` (DB SQLite, dataset, checkpoint) NON è inclusa
+  nel pacchetto — viene creata al primo avvio nella cartella di
+  estrazione (`%LOCALAPPDATA%\Tuxxle\Neural Network Lab\<VERSION>\`),
+  persiste tra i riavvii della stessa versione.
 - `INST/clean_pycache.py` è una utility preesistente per ripulire
   `__pycache__`/`*.pyc` prima del packaging.
 - **Fine riga degli `.sh`**: i file `compile_linux.sh` e

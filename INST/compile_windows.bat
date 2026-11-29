@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM Compilazione standalone di Neural Network Lab con Nuitka (Windows)
-REM Produce INST\dist\windows\launcher.dist\ con neural-lab.exe
+REM Produce INST\dist\windows\neural-lab.exe (singolo eseguibile onefile)
 REM Usa la .venv del progetto (stessa di run_local.bat).
 REM Nuitka e le sue dipendenze vengono installate automaticamente.
 REM ============================================================
@@ -62,8 +62,11 @@ REM Per abilitarla: converti assets\icon.png in assets\icon.ico e togli REM.
 REM set ICON=--windows-icon-from-ico=assets\icon.ico
 
 REM --onefile: singolo neural-lab.exe. Le dipendenze di staging entrano nel
-REM payload sotto pylib/. Il tempdir spec in CACHE_DIR rende l'estrazione
-REM persistente per versione (altrimenti ~900 MB estratti ad OGNI avvio).
+REM payload sotto pylib/. Nota: --include-data-dir copia solo i file
+REM "non-code" (esclude .py, .pyd e .dll), quindi il codice va aggiunto a
+REM parte con la forma ricorsiva --include-data-files=SRC="pylib/"="**/*.py".
+REM Il tempdir spec in CACHE_DIR rende l'estrazione persistente per
+REM versione (altrimenti ~900 MB estratti ad OGNI avvio).
 %PY% -m nuitka ^
  --onefile ^
  --assume-yes-for-downloads ^
@@ -75,6 +78,9 @@ REM persistente per versione (altrimenti ~900 MB estratti ad OGNI avvio).
  --nofollow-import-to=streamlit ^
  --nofollow-import-to=torch ^
  --include-data-dir="%DEPSDIR%"=pylib ^
+ --include-data-files="%DEPSDIR%"="pylib/"="**/*.py" ^
+ --include-data-files="%DEPSDIR%"="pylib/"="**/*.pyd" ^
+ --include-data-files="%DEPSDIR%"="pylib/"="**/*.dll" ^
  --windows-company-name="%COMPANY%" ^
  --windows-product-name="%PRODUCT%" ^
  --windows-icon-from-ico="assets\icon.ico" ^
