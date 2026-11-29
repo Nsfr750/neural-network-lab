@@ -49,7 +49,7 @@ neural-network-lab/
 ├── docs/DEVELOPMENT.md         # Guida per sviluppatori
 ├── LICENSE                     # GNU GPL v3
 ├── CHANGELOG.md                # Storico delle versioni
-├── TODO.md                     # Attività pianificate
+├── TO_DO.md                    # Attività pianificate
 └── SECURITY.md                 # Policy di sicurezza
 ```
 
