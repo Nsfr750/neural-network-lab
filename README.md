@@ -19,8 +19,14 @@ Applicazione Python + Streamlit con tema scuro e database SQLite per progettare,
 - export di architettura e metriche in JSON;
 - training in job asincroni con coda persistente, progresso live e annullamento;
 - ripresa del training dai checkpoint dei run precedenti;
+- layer Dense, Conv1D e LSTM con `sequence_length` per dati sequenziali;
+- data augmentation (rumore sul training set) e one-hot encoding delle feature non numeriche nei CSV;
+- grid search degli iperparametri via coda dei job;
+- export ONNX dei run PyTorch;
 - inferenza dai checkpoint su valori manuali o CSV;
+- confronto dei run anche tra modelli diversi e clonazione di un run come nuovo job;
 - notifiche in app per i job di training terminati;
+- interfaccia bilingue italiano/inglese con selettore in sidebar;
 - documentazione integrata e download in Markdown.
 
 ## Avvio locale
@@ -43,6 +49,7 @@ neural-network-lab/
 ├── db.py                       # Schema e operazioni SQLite
 ├── datasets.py                 # Import CSV, feature/target e checkpoint
 ├── inference.py                # Previsioni dai checkpoint dei run
+├── lang/                       # Lingua interfaccia (IT/EN): manager e traduzioni
 ├── training.py                 # Training PyTorch/TensorFlow
 ├── version.py                  # Versione centralizzata dell'app
 ├── tests/                      # Test automatici (python -m unittest)
@@ -72,7 +79,7 @@ La documentazione nell'app e in `docs/ARCHITETTURA.md` descrive schema, job di t
 La versione corrente è definita in `version.py`:
 
 ```python
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 ```
 
 Per una nuova release modifica solo questa costante. L'app mostra automaticamente la versione nella barra laterale e nel titolo della pagina.

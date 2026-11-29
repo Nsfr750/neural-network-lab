@@ -122,6 +122,36 @@ def class_labels(filename: str, column: str) -> list[str]:
     return [str(value) for value in categories]
 
 
+def feature_categories(filename: str, columns: list[str]) -> dict[str, list[str] | None]:
+    """Categorie delle feature non numeriche (None per quelle numeriche).
+
+    Serve a riprodurre in inferenza lo stesso encoding one-hot del training.
+    """
+
+    import pandas as pd
+
+    frame = pd.read_csv(resolve_path(filename), usecols=list(columns))
+    categories: dict[str, list[str] | None] = {}
+    for column in columns:
+        if pd.api.types.is_numeric_dtype(frame[column]):
+            categories[str(column)] = None
+        else:
+            categories[str(column)] = [
+                str(value)
+                for value in pd.Categorical(frame[column]).categories
+            ]
+    return categories
+
+
+def feature_width(filename: str, feature_cols: list[str]) -> int:
+    """Ampiezza dell'input dopo l'encoding one-hot delle colonne non numeriche."""
+
+    return sum(
+        1 if cats is None else len(cats)
+        for cats in feature_categories(filename, feature_cols).values()
+    )
+
+
 def delete_dataset(db_path: Path, dataset_id: int) -> None:
     """Elimina metadati e file del dataset; i modelli perdono il riferimento."""
 
@@ -133,13 +163,16 @@ def delete_dataset(db_path: Path, dataset_id: int) -> None:
 
 def load_csv_dataset(
     model: dict[str, Any], kind: str
-) -> tuple[np.ndarray, np.ndarray]:
-    """Feature e target dal CSV associato al modello, come array NumPy.
+) -> tuple[np.ndarray, np.ndarray, dict[str, list[str] | None]]:
+    """Feature, target e categorie dal CSV associato al modello.
 
     `kind` ('regression', 'binary', 'multiclass') decide l'encoding del target:
     float (n,1) per regressione e binario, indici int64 per il multiclasse.
+    Le colonne feature non numeriche sono codificate one-hot; il terzo valore
+    restituito mappa ogni colonna alle sue categorie (None per le numeriche) ed
+    è riusato in inferenza per applicare lo stesso encoding.
     Solleva ValueError su colonne mancanti, target non numerico dove richiesto,
-    valori mancanti o numero di classi incoerente con `output_size`.
+    valori mancanti o numero di classi/feature incoerente con il modello.
     """
 
     import pandas as pd
@@ -155,12 +188,33 @@ def load_csv_dataset(
     if not feature_cols:
         raise ValueError("Nessuna colonna feature selezionata.")
 
-    features = frame[feature_cols].to_numpy(dtype="float32")
+    encoded_parts: list[np.ndarray] = []
+    feature_cats: dict[str, list[str] | None] = {}
+    for column in feature_cols:
+        series = frame[column]
+        if pd.api.types.is_numeric_dtype(series):
+            encoded_parts.append(
+                pd.to_numeric(series, errors="coerce")
+                .to_numpy(dtype="float32")
+                .reshape(-1, 1)
+            )
+            feature_cats[column] = None
+        else:
+            categories = pd.Categorical(series)
+            if (categories.codes < 0).any():
+                raise ValueError(
+                    f"La feature '{column}' contiene valori mancanti."
+                )
+            one_hot = np.zeros((len(frame), len(categories.categories)), dtype="float32")
+            one_hot[np.arange(len(frame)), categories.codes] = 1.0
+            encoded_parts.append(one_hot)
+            feature_cats[column] = [str(v) for v in categories.categories]
+    features = np.concatenate(encoded_parts, axis=1)
     if np.isnan(features).any():
         raise ValueError("Le feature contengono valori mancanti o non numerici.")
     if features.shape[1] != int(model["input_size"]):
         raise ValueError(
-            f"Il CSV ha {features.shape[1]} feature selezionate ma il modello "
+            f"Le feature codificate sono {features.shape[1]} ma il modello "
             f"ne prevede {model['input_size']}."
         )
 
@@ -189,7 +243,7 @@ def load_csv_dataset(
                     f"Il target ha {n_classes} classi ma il modello ne prevede {expected}."
                 )
             targets = categories.codes.astype("int64")
-    return features, targets
+    return features, targets, feature_cats
 
 
 def zscore_params(

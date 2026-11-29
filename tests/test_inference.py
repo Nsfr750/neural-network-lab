@@ -31,6 +31,40 @@ def _model(**overrides):
     return model
 
 
+class EncodingTests(unittest.TestCase):
+    def test_encode_feature_row_expands_one_hot(self):
+        row = inference.encode_feature_row(
+            [1.5, "red"], {"f": None, "color": ["blue", "red"]}
+        )
+        np.testing.assert_allclose(row, [[1.5, 0.0, 1.0]])
+
+    def test_encode_feature_row_rejects_unknown_category(self):
+        with self.assertRaises(ValueError):
+            inference.encode_feature_row(
+                [0.0, "green"], {"f": None, "color": ["blue", "red"]}
+            )
+
+    def test_encode_feature_frame(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({"f": [1.0, 2.0], "color": ["red", "blue"]})
+        out = inference.encode_feature_frame(
+            frame, {"f": None, "color": ["blue", "red"]}
+        )
+        np.testing.assert_allclose(
+            out, [[1.0, 0.0, 1.0], [2.0, 1.0, 0.0]]
+        )
+
+    def test_encode_feature_frame_rejects_missing_column(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({"f": [1.0]})
+        with self.assertRaises(ValueError):
+            inference.encode_feature_frame(
+                frame, {"f": None, "color": ["red"]}
+            )
+
+
 class ScalerTests(unittest.TestCase):
     def test_apply_scaler_uses_run_statistics(self):
         features = np.array([[10.0, 20.0]], dtype="float32")
@@ -122,6 +156,26 @@ class TorchInferenceTests(unittest.TestCase):
         config = _model(input_size=8)
         with self.assertRaises(ValueError):
             self._predict(np.zeros((1, 8), dtype="float32"), config)
+
+    def test_export_onnx_bytes(self):
+        blob = inference.export_onnx_bytes(self.config, self.checkpoint)
+        self.assertGreater(len(blob), 100)
+
+    def test_export_onnx_bytes_for_sequence_model(self):
+        config = _model(sequence_length=2)
+        config["layers"] = [
+            {"name": "Input", "type": "Dense", "units": 4, "activation": "Linear", "dropout": 0.0},
+            {"name": "Conv", "type": "Conv1D", "units": 8, "activation": "ReLU", "dropout": 0.0},
+            {"name": "Output", "type": "Dense", "units": 2, "activation": "Softmax", "dropout": 0.0},
+        ]
+        checkpoint = Path(self._tmp.name) / "seq.pt"
+        training.train_model(config, "PyTorch", checkpoint_path=str(checkpoint))
+        result = self._predict(
+            np.zeros((2, 4), dtype="float32"), config, checkpoint=checkpoint
+        )
+        self.assertEqual(result["predictions"].shape, (2,))
+        blob = inference.export_onnx_bytes(config, checkpoint)
+        self.assertGreater(len(blob), 100)
 
 
 if __name__ == "__main__":

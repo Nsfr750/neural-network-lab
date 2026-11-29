@@ -8,8 +8,10 @@ L'applicazione è divisa in moduli volutamente piccoli:
 - `auth.py` registra e autentica gli utenti (PBKDF2-HMAC-SHA256 con salt);
 - `db.py` incapsula connessione, schema, seed iniziale e operazioni CRUD su SQLite;
 - `worker.py` esegue in un thread daemon i job di training accodati;
-- `datasets.py` gestisce i CSV caricati (file in `data/datasets/`, metadati su `datasets`), l'encoding del target, la standardizzazione delle feature e i nomi dei checkpoint;
-- `training.py` prepara il dataset (sintetico o CSV) e costruisce/esegue una rete MLP con PyTorch oppure TensorFlow, salvando opzionalmente un checkpoint;
+- `datasets.py` gestisce i CSV caricati (file in `data/datasets/`, metadati su `datasets`), l'encoding del target e delle feature non numeriche (one-hot), la standardizzazione delle feature e i nomi dei checkpoint;
+- `inference.py` ricostruisce le reti dai checkpoint per le previsioni e l'export ONNX;
+- `lang/` gestisce la lingua dell'interfaccia (IT/EN): `language_manager.py` espone `t`/`tf`/`doc_section` e il selettore in sidebar, `translations.py` contiene i termini tradotti e la documentazione bilingue;
+- `training.py` prepara il dataset (sintetico o CSV) e costruisce/esegue la rete (Dense, Conv1D, LSTM) con PyTorch oppure TensorFlow, salvando opzionalmente un checkpoint;
 - `version.py` espone nome e versione dell'applicazione in un unico punto.
 
 Questa separazione permette di sostituire il dataset o il motore di training senza riscrivere la persistenza o la UI.
@@ -38,7 +40,7 @@ Per installazioni esposte o per analisi complesse è consigliabile passare a Pos
 
 Il punto di diramazione del dataset è `_dataset` in `training.py`: se il modello ha `dataset_id` i dati arrivano dal CSV (via `datasets.load_csv_dataset`), altrimenti sono sintetici. Convenzioni del ramo CSV:
 
-- le feature devono essere colonne numeriche e il loro numero deve coincidere con `input_size`;
+- le feature numeriche entrano dirette mentre quelle non numeriche sono codificate one-hot; l'ampiezza risultante deve coincidere con `input_size` e le categorie sono registrate nelle metriche del run per l'inferenza;
 - il target di regressione deve essere numerico; in classificazione i valori distinti sono codificati in classi (2 → binario con un'uscita, N → multiclasse con N uscite);
 - le feature sono standardizzate con z-score calcolato sul solo training set, per evitare data leakage;
 - il dizionario restituito mantiene sempre le chiavi `x_train`, `x_val`, `x_test`, `y_train`, `y_val`, `y_test`.
@@ -47,7 +49,7 @@ I checkpoint usano nomi deterministici `job_<id>.pt|.keras` in `data/checkpoints
 
 ## Compatibilità
 
-Le colonne aggiunte dopo la prima release (`framework`, poi `batch_size`, `seed`, `device`, `early_stopping_patience`, `validation_ratio`, `test_ratio`, `user_id`, `dataset_id`, `dataset_path`, `feature_columns`, `target_column` su `models` e `checkpoint_path` su `training_runs`) sono introdotte con migrazioni compatibili: i database creati con versioni precedenti vengono aggiornati automaticamente e ricevono i valori predefiniti.
+Le colonne aggiunte dopo la prima release (`framework`, poi `batch_size`, `seed`, `device`, `early_stopping_patience`, `validation_ratio`, `test_ratio`, `user_id`, `dataset_id`, `dataset_path`, `feature_columns`, `target_column`, `augmentation`, `sequence_length` su `models` e `checkpoint_path` su `training_runs`) sono introdotte con migrazioni compatibili: i database creati con versioni precedenti vengono aggiornati automaticamente e ricevono i valori predefiniti. I layer dei modelli più vecchi non hanno il campo `type`: viene trattato come `Dense`.
 
 ## Versionamento
 

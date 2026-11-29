@@ -55,6 +55,8 @@ _TRAINING_FIELDS = (
     "dataset_path",
     "feature_columns",
     "target_column",
+    "augmentation",
+    "sequence_length",
 )
 
 
@@ -83,8 +85,11 @@ _RUN_CONFIG_FIELDS = (
     "validation_ratio",
     "test_ratio",
     "dataset_id",
+    "dataset_path",
     "feature_columns",
     "target_column",
+    "augmentation",
+    "sequence_length",
     "layers",
     "resume_from",
 )
@@ -152,6 +157,8 @@ def init_db(db_path: Path) -> None:
                 seed INTEGER NOT NULL DEFAULT -1,
                 device TEXT NOT NULL DEFAULT 'Auto',
                 early_stopping_patience INTEGER NOT NULL DEFAULT 0,
+                augmentation REAL NOT NULL DEFAULT 0.0,
+                sequence_length INTEGER NOT NULL DEFAULT 1,
                 validation_ratio REAL NOT NULL DEFAULT 0.15,
                 test_ratio REAL NOT NULL DEFAULT 0.15,
                 user_id INTEGER REFERENCES users(id),
@@ -178,6 +185,8 @@ def init_db(db_path: Path) -> None:
             ),
             ("validation_ratio", "ALTER TABLE models ADD COLUMN validation_ratio REAL NOT NULL DEFAULT 0.15"),
             ("test_ratio", "ALTER TABLE models ADD COLUMN test_ratio REAL NOT NULL DEFAULT 0.15"),
+            ("augmentation", "ALTER TABLE models ADD COLUMN augmentation REAL NOT NULL DEFAULT 0.0"),
+            ("sequence_length", "ALTER TABLE models ADD COLUMN sequence_length INTEGER NOT NULL DEFAULT 1"),
             ("user_id", "ALTER TABLE models ADD COLUMN user_id INTEGER REFERENCES users(id)"),
             (
                 "dataset_id",
@@ -293,10 +302,10 @@ def _insert_model(connection: sqlite3.Connection, model: dict[str, Any]) -> int:
         INSERT INTO models (
             name, description, task_type, input_size, output_size, framework, optimizer,
             learning_rate, epochs, batch_size, seed, device, early_stopping_patience,
-            validation_ratio, test_ratio, user_id,
+            augmentation, sequence_length, validation_ratio, test_ratio, user_id,
             dataset_id, dataset_path, feature_columns, target_column,
             layers_json, metrics_json, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             model["name"],
@@ -312,6 +321,8 @@ def _insert_model(connection: sqlite3.Connection, model: dict[str, Any]) -> int:
             _field(model, "seed", -1),
             _field(model, "device", "Auto"),
             _field(model, "early_stopping_patience", 0),
+            _field(model, "augmentation", 0.0),
+            _field(model, "sequence_length", 1),
             _field(model, "validation_ratio", 0.15),
             _field(model, "test_ratio", 0.15),
             model.get("user_id"),
@@ -397,6 +408,7 @@ def save_model(db_path: Path, model: dict[str, Any]) -> int:
                     name = ?, description = ?, task_type = ?, input_size = ?, output_size = ?,
                     framework = ?, optimizer = ?, learning_rate = ?, epochs = ?,
                     batch_size = ?, seed = ?, device = ?, early_stopping_patience = ?,
+                    augmentation = ?, sequence_length = ?,
                     validation_ratio = ?, test_ratio = ?,
                     dataset_id = ?, dataset_path = ?, feature_columns = ?, target_column = ?,
                     layers_json = ?,
@@ -419,6 +431,8 @@ def save_model(db_path: Path, model: dict[str, Any]) -> int:
                     _field(model, "seed", -1),
                     _field(model, "device", "Auto"),
                     _field(model, "early_stopping_patience", 0),
+                    _field(model, "augmentation", 0.0),
+                    _field(model, "sequence_length", 1),
                     _field(model, "validation_ratio", 0.15),
                     _field(model, "test_ratio", 0.15),
                     model.get("dataset_id", existing["dataset_id"]),

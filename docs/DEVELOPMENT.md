@@ -31,12 +31,14 @@ python -m streamlit run app.py --server.port 5000
 ## Struttura del codice
 
 | File | Responsabilità |
-|---|---|
+| --- | --- |
 | `app.py` | UI Streamlit, autenticazione, navigazione, form e stato della sessione |
 | `auth.py` | Registrazione e verifica utenti (PBKDF2) |
 | `worker.py` | Thread daemon che esegue i job di training accodati |
 | `db.py` | Schema, migrazione e operazioni CRUD su SQLite |
-| `datasets.py` | Import CSV, selezione feature/target e checkpoint |
+| `datasets.py` | Import CSV, encoding one-hot, z-score e checkpoint |
+| `inference.py` | Previsioni dai checkpoint ed export ONNX |
+| `lang/` | Lingua dell'interfaccia (IT/EN): manager e traduzioni |
 | `training.py` | Dataset sintetico o CSV e training PyTorch/TensorFlow |
 | `version.py` | Nome e versione centralizzati |
 | `data/neural_lab.db` | Database locale persistente |

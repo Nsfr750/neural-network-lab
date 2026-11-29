@@ -116,7 +116,7 @@ class DatasetTests(unittest.TestCase):
 
     def test_binary_target_encoding(self):
         self._upload()
-        features, targets = datasets.load_csv_dataset(_model(), "binary")
+        features, targets, _cats = datasets.load_csv_dataset(_model(), "binary")
         self.assertEqual(features.shape, (40, 2))
         self.assertEqual(targets.shape, (40, 1))
         self.assertEqual(set(np.unique(targets)), {0.0, 1.0})
@@ -132,7 +132,7 @@ class DatasetTests(unittest.TestCase):
             dataset_path="dataset_1.csv", output_size=3,
             task_type="Classificazione",
         )
-        features, targets = datasets.load_csv_dataset(model, "multiclass")
+        features, targets, _cats = datasets.load_csv_dataset(model, "multiclass")
         self.assertEqual(targets.dtype, np.int64)
         self.assertEqual(set(np.unique(targets)), {0, 1, 2})
 
@@ -151,7 +151,7 @@ class DatasetTests(unittest.TestCase):
             dataset_path="dataset_2.csv", task_type="Regressione",
             feature_columns=["a", "b"], target_column="target",
         )
-        features, targets = datasets.load_csv_dataset(model, "regression")
+        features, targets, _cats = datasets.load_csv_dataset(model, "regression")
         self.assertEqual(targets.shape, (40, 1))
 
     def test_csv_dataset_split_and_standardization(self):
@@ -170,6 +170,40 @@ class DatasetTests(unittest.TestCase):
         np.testing.assert_allclose(
             data["x_train"].std(axis=0), np.ones(2), atol=1e-6
         )
+
+    def test_one_hot_encoding_of_non_numeric_features(self):
+        csv = (
+            "f1,color,target\n"
+            + "\n".join(
+                f"{i},{'red' if i % 2 else 'blue'},{i * 0.5}"
+                for i in range(1, 31)
+            )
+            + "\n"
+        )
+        self._upload(csv)
+        model = _model(
+            dataset_path="dataset_1.csv",
+            task_type="Regressione",
+            feature_columns=["f1", "color"],
+            target_column="target",
+            input_size=3,
+            output_size=1,
+        )
+        features, targets, cats = datasets.load_csv_dataset(model, "regression")
+        self.assertEqual(features.shape, (30, 3))
+        self.assertEqual(cats, {"f1": None, "color": ["blue", "red"]})
+        # Le due colonne one-hot si escludono a vicenda.
+        np.testing.assert_array_equal(
+            features[:, 1:].sum(axis=1), np.ones(30)
+        )
+
+    def test_feature_width_counts_expanded_columns(self):
+        csv = "f1,color,target\n" + "1,red,0.5\n" * 30
+        self._upload(csv)
+        width = datasets.feature_width("dataset_1.csv", ["f1", "color"])
+        self.assertEqual(width, 2)  # color ha una sola categoria
+        cats = datasets.feature_categories("dataset_1.csv", ["f1", "color"])
+        self.assertEqual(cats["color"], ["red"])
 
     def test_csv_dataset_missing_file_is_rejected(self):
         self._upload()

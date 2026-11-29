@@ -40,7 +40,10 @@ class TaskKindTests(unittest.TestCase):
 class LayerSpecTests(unittest.TestCase):
     def test_input_and_output_are_not_hidden_layers(self):
         specs = training._layer_specs(_model())
-        self.assertEqual(specs, [(4, 8, "Tanh", 0.1), (8, 2, "Linear", 0.0)])
+        self.assertEqual(
+            specs,
+            [("Dense", 4, 8, "Tanh", 0.1), ("Dense", 8, 2, "Linear", 0.0)],
+        )
 
     def test_renaming_first_layer_does_not_create_a_hidden_layer(self):
         model = _model()
@@ -50,12 +53,44 @@ class LayerSpecTests(unittest.TestCase):
     def test_output_units_follow_output_size(self):
         model = _model(output_size=5)
         model["layers"][-1]["units"] = 99
-        self.assertEqual(training._layer_specs(model)[-1][:2], (8, 5))
+        self.assertEqual(training._layer_specs(model)[-1][1:3], (8, 5))
 
     def test_two_layers_only(self):
         model = _model()
         model["layers"] = [model["layers"][0], model["layers"][-1]]
-        self.assertEqual(training._layer_specs(model), [(4, 2, "Linear", 0.0)])
+        self.assertEqual(
+            training._layer_specs(model), [("Dense", 4, 2, "Linear", 0.0)]
+        )
+
+    def test_sequence_length_divides_input_between_steps(self):
+        specs = training._layer_specs(_model(sequence_length=2))
+        self.assertEqual(specs[0][1], 2)  # 4 feature / 2 passi
+
+    def test_layer_type_is_carried_in_specs(self):
+        model = _model(sequence_length=2)
+        model["layers"].insert(
+            1,
+            {
+                "name": "Memoria",
+                "type": "LSTM",
+                "units": 6,
+                "activation": "ReLU",
+                "dropout": 0.0,
+            },
+        )
+        kinds = [spec[0] for spec in training._layer_specs(model)]
+        self.assertEqual(kinds, ["LSTM", "Dense", "Dense"])
+
+    def test_sequence_layers_require_sequence_length(self):
+        model = _model()
+        model["layers"][1]["type"] = "Conv1D"
+        with self.assertRaises(ValueError):
+            training._validate(model)
+
+    def test_input_must_divide_sequence_length(self):
+        model = _model(sequence_length=3, input_size=4)
+        with self.assertRaises(ValueError):
+            training._validate(model)
 
 
 class DatasetTests(unittest.TestCase):
@@ -278,6 +313,36 @@ class TorchTrainingTests(unittest.TestCase):
             model["layers"][0]["units"] = 8
             with self.assertRaises(ValueError):
                 training.train_model(model, "PyTorch")
+
+    def test_sequence_network_trains_with_conv1d_and_lstm(self):
+        model = _model(sequence_length=2, epochs=2)
+        model["layers"] = [
+            {"name": "Input", "type": "Dense", "units": 4, "activation": "Linear", "dropout": 0.0},
+            {"name": "Conv", "type": "Conv1D", "units": 8, "activation": "ReLU", "dropout": 0.0},
+            {"name": "Memoria", "type": "LSTM", "units": 6, "activation": "Tanh", "dropout": 0.0},
+            {"name": "Output", "type": "Dense", "units": 2, "activation": "Softmax", "dropout": 0.0},
+        ]
+        history = training.train_model(model, "PyTorch")
+        _check_history(self, history, 2)
+
+    def test_augmentation_perturbs_only_train_features(self):
+        import numpy as np
+
+        model = _model(augmentation=0.3)
+        data = training._dataset(model)
+        original = data["x_train"].copy()
+        val_before = data["x_val"].copy()
+        training._augment_train(model, data, 42)
+        self.assertFalse(np.allclose(data["x_train"], original))
+        np.testing.assert_array_equal(data["x_val"], val_before)
+
+    def test_augmentation_zero_is_noop(self):
+        import numpy as np
+
+        data = training._dataset(_model())
+        original = data["x_train"].copy()
+        training._augment_train(_model(), data, 42)
+        np.testing.assert_array_equal(data["x_train"], original)
 
 
 @unittest.skipUnless(importlib.util.find_spec("tensorflow"), "TensorFlow non installato")

@@ -18,7 +18,6 @@ import numpy as np
 
 from training import (
     TrainingDependencyError,
-    _layer_specs,
     _torch_network,
     task_kind,
 )
@@ -59,7 +58,7 @@ def _torch_logits(
             "PyTorch non è installato. Esegui: pip install torch"
         ) from error
 
-    network = _torch_network(torch, _layer_specs(config))
+    network = _torch_network(torch, config)
     try:
         state = torch.load(str(checkpoint_path), map_location="cpu")
         network.load_state_dict(state)
@@ -101,6 +100,120 @@ def _tensorflow_logits(
             f"ne prevede {expected_in}/{expected_out}."
         )
     return np.asarray(network.predict(features, verbose=0))
+
+
+def export_onnx_bytes(
+    config: dict[str, Any], checkpoint_path: str | Path
+) -> bytes:
+    """Esporta i pesi di un checkpoint PyTorch in formato ONNX.
+
+    L'input del grafo è `features` (batch, input_size) e l'output `logits`,
+    entrambi con batch dinamico. Disponibile solo per i run PyTorch.
+    """
+
+    try:
+        import torch
+    except ImportError as error:
+        raise TrainingDependencyError(
+            "PyTorch non è installato. Esegui: pip install torch"
+        ) from error
+    try:
+        import onnx  # noqa: F401
+    except ImportError as error:
+        raise TrainingDependencyError(
+            "L'export ONNX richiede il pacchetto 'onnx'. Esegui: pip install onnx"
+        ) from error
+
+    network = _torch_network(torch, config)
+    try:
+        state = torch.load(str(checkpoint_path), map_location="cpu")
+        network.load_state_dict(state)
+    except Exception as error:
+        raise ValueError(
+            "Il checkpoint non è compatibile con l'architettura del run: "
+            f"{error}"
+        ) from error
+    network.eval()
+    import io
+    import warnings
+
+    buffer = io.BytesIO()
+    dummy = torch.zeros(1, int(config["input_size"]))
+    with warnings.catch_warnings():
+        # dynamo=False usa l'exporter TorchScript: non richiede onnxscript.
+        warnings.simplefilter("ignore")
+        torch.onnx.export(
+            network,
+            dummy,
+            buffer,
+            dynamo=False,
+            input_names=["features"],
+            output_names=["logits"],
+            dynamic_axes={"features": {0: "batch"}, "logits": {0: "batch"}},
+        )
+    buffer.seek(0)
+    return buffer.read()
+
+
+def encode_feature_frame(
+    frame: Any,
+    categories: dict[str, list[str] | None],
+) -> np.ndarray:
+    """Codifica un dataframe grezzo secondo le categorie salvate nel run.
+
+    Le colonne numeriche passano inalterate; quelle categoriche diventano
+    one-hot nello stesso ordine del training. Solleva ValueError su colonne
+    mancanti o valori mai visti in training.
+    """
+
+    import pandas as pd
+
+    parts: list[np.ndarray] = []
+    for column, cats in categories.items():
+        if column not in frame.columns:
+            raise ValueError(f"Colonna mancante nel CSV: {column}")
+        series = frame[column]
+        if cats is None:
+            values = pd.to_numeric(series, errors="coerce").to_numpy(
+                dtype="float32"
+            )
+            parts.append(values.reshape(-1, 1))
+        else:
+            lookup = {value: index for index, value in enumerate(cats)}
+            unknown = sorted({str(v) for v in series if str(v) not in lookup})
+            if unknown:
+                raise ValueError(
+                    f"La colonna '{column}' contiene valori mai visti in "
+                    f"training: {', '.join(unknown)}"
+                )
+            one_hot = np.zeros((len(series), len(cats)), dtype="float32")
+            codes = series.map(lambda v: lookup[str(v)]).to_numpy()
+            one_hot[np.arange(len(series)), codes] = 1.0
+            parts.append(one_hot)
+    return np.concatenate(parts, axis=1)
+
+
+def encode_feature_row(
+    values: list[Any],
+    categories: dict[str, list[str] | None],
+) -> np.ndarray:
+    """Codifica una riga di valori grezzi (uno per feature) come float32.
+
+    Per le feature categoriche il valore deve essere una delle categorie del
+    run e viene espanso in one-hot.
+    """
+
+    row: list[float] = []
+    for (column, cats), value in zip(categories.items(), values):
+        if cats is None:
+            row.append(float(value))
+        else:
+            if str(value) not in cats:
+                raise ValueError(
+                    f"'{value}' non è una categoria di '{column}'."
+                )
+            row.extend(1.0 if str(value) == cat else 0.0 for cat in cats)
+    return np.asarray([row], dtype="float32")
 
 
 def predict(

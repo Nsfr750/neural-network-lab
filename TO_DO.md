@@ -12,13 +12,13 @@ Legenda: `[ ]` da fare · `[x]` completato.
 
 ## Funzionalità
 
-- [ ] Internazionalizzazione dell'interfaccia (IT/EN).
-- [ ] Architetture oltre l'MLP: convoluzionali (CNN) per dati immagine e ricorrenti (RNN/LSTM) per serie temporali.
-- [ ] Ricerca degli iperparametri (grid/random search) sfruttando la coda dei job.
-- [ ] Data augmentation e gestione delle colonne non numeriche (one-hot encoding) nei dataset CSV.
-- [ ] Esportazione dei modelli in formato ONNX.
-- [ ] Clonazione di un run di training come nuovo job con gli stessi parametri.
-- [ ] Grafici delle metriche di più modelli sovrapposti (confronto cross-modello).
+- [x] Internazionalizzazione dell'interfaccia (IT/EN): `lang/` con selettore in sidebar, catalogo EN e documentazione in-app bilingue.
+- [x] Architetture oltre l'MLP: layer Conv1D e LSTM con `sequence_length` per dati sequenziali (Conv2D per immagini → Idee future).
+- [x] Ricerca degli iperparametri (grid search su learning rate, batch size, epoche e ottimizzatore) sfruttando la coda dei job.
+- [x] Data augmentation (rumore gaussiano sul training set) e gestione delle colonne non numeriche (one-hot encoding) nei dataset CSV.
+- [x] Esportazione dei modelli in formato ONNX (run PyTorch, richiede il pacchetto `onnx`).
+- [x] Clonazione di un run di training come nuovo job con gli stessi parametri.
+- [x] Grafici delle metriche di più modelli sovrapposti (confronto cross-modello).
 
 ## Miglioramenti tecnici
 
@@ -37,6 +37,7 @@ Legenda: `[ ]` da fare · `[x]` completato.
 ## Idee future
 
 - [ ] Supporto a dataset da URL o da formato Parquet.
+- [ ] Dataset di immagini e layer Conv2D per reti convoluzionali su immagini.
+- [ ] Random search e criteri di early-stop per la ricerca degli iperparametri.
 - [ ] Scheduler per il riallenamento periodico dei modelli.
 - [ ] Compilazione con Nuitka per la distribuzione standalone.
-

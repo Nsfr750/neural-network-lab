@@ -1,8 +1,26 @@
+<!-- markdownlint-disable MD024 --><!-- ### Aggiunto/Modificato si ripetono per versione per il formato Keep a Changelog. -->
 # Changelog
 
 Tutte le modifiche rilevanti a Neural Network Lab sono documentate in questo file.
 
 Il formato segue una convenzione simile a [Keep a Changelog](https://keepachangelog.com/it-IT/1.0.0/) e il progetto usa il versionamento semantico.
+
+## [0.6.0] - 2026-11-29
+
+### Aggiunto
+
+- Layer `Conv1D` e `LSTM` oltre al Dense, selezionabili nella colonna "Tipo" dell'editor: con `sequence_length` > 1 l'input piatto è riorganizzato in sequenze di passi e ridotto con media temporale prima dell'uscita (stessa semantica in PyTorch e Keras).
+- `sequence_length` e `augmentation` (rumore gaussiano sul training set) come parametri per modello, con migrazione automatica sui database esistenti.
+- One-hot encoding delle colonne feature non numeriche nei CSV: `input_size` è derivato dall'ampiezza espansa, le categorie sono salvate nelle metriche del run (`feature_categories`) e riusate in inferenza.
+- Grid search degli iperparametri in "Allenamento": liste di learning rate, batch size, epoche e ottimizzatori diventano un job per combinazione (max 24).
+- Export ONNX dei run PyTorch dalla sezione "Ultimo run" (richiede il pacchetto opzionale `onnx`).
+- In "Confronto run": selezione multipla dei modelli (confronto cross-modello), e "Riavvia un run come nuovo job" per clonare la configurazione di un run in un job accodato.
+- Internazionalizzazione dell'interfaccia (IT/EN): selettore di lingua in sidebar, `lang/language_manager.py` (`t`, `tf`, `doc_section`) e `lang/translations.py` con il catalogo inglese e la documentazione in-app bilingue.
+- `datasets.feature_categories`, `datasets.feature_width`, `datasets.zscore_params`; `inference.encode_feature_row`/`encode_feature_frame`/`export_onnx_bytes`.
+
+### Modificato
+
+- `datasets.load_csv_dataset` restituisce anche le categorie delle feature; `training._layer_specs` include il tipo di layer in ogni specifica.
 
 ## [0.5.0] - 2026-11-29
 
@@ -97,7 +115,7 @@ Il formato segue una convenzione simile a [Keep a Changelog](https://keepachange
 - Tema scuro Streamlit.
 - Documentazione integrata nell'app.
 
-## [0.1.0] 
+## [0.1.0]
 
 ### Aggiunto
 

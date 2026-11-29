@@ -24,6 +24,11 @@ MIN_TRAIN_RATIO = 0.10
 # come classificazione (normale / anomalo con output_size=1 o 2, oppure multiclasse).
 REGRESSION_TASKS = {"Regressione", "Previsione"}
 
+# Tipi di layer gestibili nell'editor oltre al Dense. Conv1D e LSTM lavorano su
+# input riorganizzato come sequenza di `sequence_length` passi.
+LAYER_TYPES = ("Dense", "Conv1D", "LSTM")
+SEQUENCE_LAYER_TYPES = {"Conv1D", "LSTM"}
+
 
 class TrainingDependencyError(RuntimeError):
     """Raised when the selected deep-learning framework is unavailable."""
@@ -74,11 +79,36 @@ def _split_ratios(model: dict[str, Any]) -> tuple[float, float, float]:
     return 1.0 - val - test, val, test
 
 
+def _sequence_length(model: dict[str, Any]) -> int:
+    """Lunghezza della sequenza di input (1 = input piatto)."""
+
+    return max(1, int(model.get("sequence_length") or 1))
+
+
+def _has_sequence_layers(model: dict[str, Any]) -> bool:
+    """True se i layer nascosti includono tipi sequenziali (Conv1D/LSTM)."""
+
+    return any(
+        str(layer.get("type") or "Dense") in SEQUENCE_LAYER_TYPES
+        for layer in (model.get("layers") or [])[1:-1]
+    )
+
+
 def _validate(model: dict[str, Any]) -> None:
     if int(model["input_size"]) < 1 or int(model["output_size"]) < 1:
         raise ValueError("Le dimensioni di input e output devono essere almeno 1.")
     if int(model["epochs"]) < 1:
         raise ValueError("Servono almeno 1 epoca di training.")
+    seq_len = _sequence_length(model)
+    if seq_len > 1 and int(model["input_size"]) % seq_len:
+        raise ValueError(
+            "Le feature in ingresso devono essere divisibili per la "
+            "sequence length."
+        )
+    if _has_sequence_layers(model) and seq_len < 2:
+        raise ValueError(
+            "I layer Conv1D/LSTM richiedono una sequence length di almeno 2."
+        )
     train_ratio, val_ratio, _ = _split_ratios(model)
     if train_ratio < MIN_TRAIN_RATIO or val_ratio <= 0:
         raise ValueError(
@@ -111,8 +141,9 @@ def _dataset(model: dict[str, Any]) -> dict[str, np.ndarray]:
 
     kind = task_kind(model)
     from_csv = bool(model.get("dataset_id"))
+    feature_cats: dict[str, list[str] | None] = {}
     if from_csv:
-        features, targets = datasets.load_csv_dataset(model, kind)
+        features, targets, feature_cats = datasets.load_csv_dataset(model, kind)
     else:
         rng = np.random.default_rng(_seed(model))
         rows = 192
@@ -170,6 +201,7 @@ def _dataset(model: dict[str, Any]) -> dict[str, np.ndarray]:
     if from_csv:
         result["scaler_mean"] = mean
         result["scaler_std"] = std
+        result["feature_categories"] = feature_cats
         if kind != "regression":
             result["class_labels"] = datasets.class_labels(
                 model["dataset_path"], str(model["target_column"])
@@ -185,12 +217,15 @@ def _dataset_metadata(data: dict[str, Any]) -> dict[str, Any]:
     """
 
     metadata: dict[str, Any] = {}
-    for key in ("scaler_mean", "scaler_std", "class_labels"):
+    for key in ("scaler_mean", "scaler_std", "class_labels", "feature_categories"):
         if key in data:
             value = data[key]
-            metadata[key] = (
-                value.tolist() if hasattr(value, "tolist") else list(value)
-            )
+            if isinstance(value, dict):
+                metadata[key] = value
+            elif hasattr(value, "tolist"):
+                metadata[key] = value.tolist()
+            else:
+                metadata[key] = list(value)
     return metadata
 
 
@@ -218,23 +253,28 @@ def _validate_resume(model: dict[str, Any], framework: str) -> Path | None:
     return path
 
 
-def _layer_specs(model: dict[str, Any]) -> list[tuple[int, int, str, float]]:
-    """Converte i layer salvati in specifiche (ingresso, neuroni, attivazione, dropout).
+def _layer_specs(
+    model: dict[str, Any],
+) -> list[tuple[str, int, int, str, float]]:
+    """Specifiche (tipo, ingresso, neuroni, attivazione, dropout) dei layer.
 
     Convenzione dell'editor: il primo layer descrive l'ingresso (la sua dimensione è
     `input_size`) e l'ultimo l'uscita (dimensione `output_size`). Solo i layer
     intermedi diventano layer nascosti. Il layer di uscita produce sempre logit: Softmax
     e Sigmoid vengono applicati dalla funzione di loss, quindi la sua attivazione
-    salvata non modifica la rete.
+    salvata non modifica la rete. Con `sequence_length` > 1 i layer vedono
+    `input_size / sequence_length` feature per passo.
     """
 
     layers = list(model.get("layers") or [])
-    previous = int(model["input_size"])
-    specs: list[tuple[int, int, str, float]] = []
+    seq_len = _sequence_length(model)
+    previous = int(model["input_size"]) // seq_len
+    specs: list[tuple[str, int, int, str, float]] = []
     for layer in layers[1:-1]:
         units = max(1, int(layer.get("units", previous)))
         specs.append(
             (
+                str(layer.get("type") or "Dense"),
                 previous,
                 units,
                 str(layer.get("activation", "ReLU")),
@@ -242,7 +282,7 @@ def _layer_specs(model: dict[str, Any]) -> list[tuple[int, int, str, float]]:
             )
         )
         previous = units
-    specs.append((previous, int(model["output_size"]), "Linear", 0.0))
+    specs.append(("Dense", previous, int(model["output_size"]), "Linear", 0.0))
     return specs
 
 
@@ -337,19 +377,93 @@ def _torch_classes(torch: Any, network: Any, x: Any, kind: str) -> np.ndarray:
     return preds.reshape(-1).cpu().numpy()
 
 
-def _torch_network(
-    torch: Any, specs: list[tuple[int, int, str, float]]
-) -> Any:
-    """MLP PyTorch (Sequential) dalle specifiche (in, out, attivazione, dropout)."""
+def _torch_network(torch: Any, model: dict[str, Any]) -> Any:
+    """Rete PyTorch dalle specifiche del modello.
 
-    network_layers: list[Any] = []
-    for index, (input_size, units, activation, dropout) in enumerate(specs):
-        network_layers.append(torch.nn.Linear(input_size, units))
-        if index < len(specs) - 1:
-            network_layers.append(_activation_torch(torch, activation))
-            if dropout > 0:
-                network_layers.append(torch.nn.Dropout(dropout))
-    return torch.nn.Sequential(*network_layers)
+    Per architetture solo-Dense con input piatto restituisce una Sequential,
+    identica a quella dei checkpoint già salvati. Con `sequence_length` > 1 o
+    layer Conv1D/LSTM costruisce un modulo che riorganizza l'ingresso in
+    (batch, passi, feature_per_passo), applica i layer per passo e riduce la
+    sequenza con media temporale prima dell'uscita.
+    """
+
+    specs = _layer_specs(model)
+    seq_len = _sequence_length(model)
+    input_size = int(model["input_size"])
+    if seq_len == 1 and all(kind == "Dense" for kind, *_ in specs):
+        network_layers: list[Any] = []
+        for index, (_, in_size, units, activation, dropout) in enumerate(specs):
+            network_layers.append(torch.nn.Linear(in_size, units))
+            if index < len(specs) - 1:
+                network_layers.append(_activation_torch(torch, activation))
+                if dropout > 0:
+                    network_layers.append(torch.nn.Dropout(dropout))
+        return torch.nn.Sequential(*network_layers)
+
+    class _SequenceNet(torch.nn.Module):
+        """MLP con layer sequenziali: Conv1D/LSTM tengono la forma (B, S, U).
+
+        I layer Dense lavorano per passo (Linear sull'ultima dimensione). Prima
+        dell'uscita, se il tensore è ancora 3D, la sequenza è ridotta con media
+        temporale: stessa semantica del ramo Keras (GlobalAveragePooling1D).
+        """
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.seq_len = seq_len
+            self.input_size = input_size
+            self.body = torch.nn.ModuleList()
+            self.output_index = 0
+            for index, (kind, in_size, units, activation, dropout) in enumerate(specs):
+                if kind == "Conv1D":
+                    self.body.append(torch.nn.Conv1d(in_size, units, 3, padding=1))
+                elif kind == "LSTM":
+                    self.body.append(
+                        torch.nn.LSTM(in_size, units, batch_first=True)
+                    )
+                else:
+                    self.body.append(torch.nn.Linear(in_size, units))
+                    self.output_index = len(self.body) - 1
+                if index < len(specs) - 1:
+                    self.body.append(_activation_torch(torch, activation))
+                    if dropout > 0:
+                        self.body.append(torch.nn.Dropout(dropout))
+
+        def forward(self, x: Any) -> Any:
+            if self.seq_len > 1:
+                x = x.view(
+                    x.shape[0], self.seq_len, self.input_size // self.seq_len
+                )
+            for index, layer in enumerate(self.body):
+                if isinstance(layer, torch.nn.Conv1d):
+                    x = layer(x.transpose(1, 2)).transpose(1, 2)
+                elif isinstance(layer, torch.nn.LSTM):
+                    x, _ = layer(x)
+                elif isinstance(layer, torch.nn.Linear):
+                    if index == self.output_index and x.dim() == 3:
+                        x = x.mean(dim=1)
+                    x = layer(x)
+                else:
+                    x = layer(x)
+            return x
+
+    return _SequenceNet()
+
+
+def _augment_train(model: dict[str, Any], data: dict[str, np.ndarray], seed: int) -> None:
+    """Rumore gaussiano sul training set (data augmentation tabellare).
+
+    Il livello `augmentation` del modello è la deviazione standard del rumore;
+    0 = disattivato. Validation e test restano puliti.
+    """
+
+    level = float(model.get("augmentation") or 0.0)
+    if level <= 0:
+        return
+    rng = np.random.default_rng(seed + 7919)
+    data["x_train"] = (
+        data["x_train"] + rng.normal(0.0, level, data["x_train"].shape)
+    ).astype("float32")
 
 
 def _torch_device(torch: Any, model: dict[str, Any]) -> Any:
@@ -384,10 +498,10 @@ def _torch_training(
     torch.manual_seed(seed)
     kind = task_kind(model)
     data = _dataset(model)
+    _augment_train(model, data, seed)
     device = _torch_device(torch, model)
 
-    specs = _layer_specs(model)
-    network = _torch_network(torch, specs).to(device)
+    network = _torch_network(torch, model).to(device)
     resume = _validate_resume(model, "PyTorch")
     if resume is not None:
         try:
@@ -545,18 +659,46 @@ def _tensorflow_device(tf: Any, model: dict[str, Any]) -> str:
     return "/GPU:0" if has_gpu else "/CPU:0"
 
 
-def _tensorflow_network(
-    tf: Any, specs: list[tuple[int, int, str, float]]
-) -> Any:
-    """MLP Keras (Sequential) dalle specifiche (in, out, attivazione, dropout)."""
+def _tensorflow_network(tf: Any, model: dict[str, Any]) -> Any:
+    """Rete Keras (Sequential) dalle specifiche del modello.
 
-    network_layers: list[Any] = [tf.keras.layers.Input(shape=(specs[0][0],))]
-    for index, (_, units, activation, dropout) in enumerate(specs):
-        network_layers.append(tf.keras.layers.Dense(units))
-        if index < len(specs) - 1:
-            network_layers.append(_activation_tensorflow(tf, activation))
-            if dropout > 0:
-                network_layers.append(tf.keras.layers.Dropout(dropout))
+    Con `sequence_length` > 1 o layer Conv1D/LSTM l'ingresso piatto viene
+    riorganizzato in (passi, feature_per_passo) da un layer Reshape, i layer
+    lavorano per passo e GlobalAveragePooling1D riduce la sequenza prima
+    dell'uscita (stessa semantica del ramo PyTorch).
+    """
+
+    specs = _layer_specs(model)
+    seq_len = _sequence_length(model)
+    input_size = int(model["input_size"])
+    if seq_len == 1 and all(kind == "Dense" for kind, *_ in specs):
+        network_layers: list[Any] = [tf.keras.layers.Input(shape=(specs[0][1],))]
+        for index, (_, _, units, activation, dropout) in enumerate(specs):
+            network_layers.append(tf.keras.layers.Dense(units))
+            if index < len(specs) - 1:
+                network_layers.append(_activation_tensorflow(tf, activation))
+                if dropout > 0:
+                    network_layers.append(tf.keras.layers.Dropout(dropout))
+        return tf.keras.Sequential(network_layers)
+
+    network_layers = [
+        tf.keras.layers.Input(shape=(input_size,)),
+        tf.keras.layers.Reshape((seq_len, input_size // seq_len)),
+    ]
+    for kind, _, units, activation, dropout in specs[:-1]:
+        if kind == "Conv1D":
+            network_layers.append(tf.keras.layers.Conv1D(units, 3, padding="same"))
+        elif kind == "LSTM":
+            network_layers.append(
+                tf.keras.layers.LSTM(units, return_sequences=True)
+            )
+        else:
+            network_layers.append(tf.keras.layers.Dense(units))
+        network_layers.append(_activation_tensorflow(tf, activation))
+        if dropout > 0:
+            network_layers.append(tf.keras.layers.Dropout(dropout))
+    network_layers.append(tf.keras.layers.GlobalAveragePooling1D())
+    network_layers.append(tf.keras.layers.Dense(specs[-1][2]))
     return tf.keras.Sequential(network_layers)
 
 
@@ -578,10 +720,10 @@ def _tensorflow_training(
     tf.keras.utils.set_random_seed(seed)
     kind = task_kind(model)
     data = _dataset(model)
+    _augment_train(model, data, seed)
     tf_device = _tensorflow_device(tf, model)
 
-    specs = _layer_specs(model)
-    network = _tensorflow_network(tf, specs)
+    network = _tensorflow_network(tf, model)
     resume = _validate_resume(model, "TensorFlow")
     if resume is not None:
         # Il .keras contiene il modello completo: i pesi vengono copiati nella

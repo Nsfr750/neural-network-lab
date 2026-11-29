@@ -5,3 +5,5 @@ torch>=2.13.0
 # Opzionale: necessario solo per allenare i modelli con TensorFlow.
 # Non ancora compatibile con Python 3.14 -> pip install tensorflow>=2.21.0
 # tensorflow>=2.21.0
+# Opzionale: necessario solo per l'export dei checkpoint PyTorch in ONNX.
+# onnx>=1.16.0
