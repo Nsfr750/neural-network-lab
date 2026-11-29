@@ -3,19 +3,29 @@
 # Compilazione standalone di Neural Network Lab con Nuitka (macOS)
 # Produce INST/dist/macos/launcher.dist/ con il binario neural-lab
 # e opzionalmente Neural Network Lab.app (bundle, senza console).
-# Prerequisiti: pip install nuitka ordered-set zstandard
-#               Xcode Command Line Tools (clang)
+# Usa la .venv del progetto; Nuitka viene installato se mancante.
+# Prerequisiti: Xcode Command Line Tools (clang)
 # ============================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Python dell'ambiente virtuale del progetto (fallback: python3 di sistema)
+if [ -x ".venv/bin/python" ]; then
+  PYTHON=".venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+# Nuitka e dipendenze, se mancanti
+"$PYTHON" -m nuitka --version >/dev/null 2>&1 || \
+  "$PYTHON" -m pip install nuitka ordered-set zstandard
+
 # Versione e metadati da version.py / convenzioni progetto
-VERSION="$(python3 -c "from version import VERSION; print(VERSION)")"
+VERSION="$("$PYTHON" -c "from version import VERSION; print(VERSION)")"
 PRODUCT="Neural Network Lab"
 COMPANY="Tuxxle"
 COPYRIGHT="© Copyright 2024-2026 Tuxxle - All rights reserved."
 OUTDIR="INST/dist/macos"
-PYTHON="${PYTHON:-python3}"
 
 # MODULI dell'app distribuiti come data: Streamlit esegue app.py a runtime.
 APP_DATA=(
@@ -27,7 +37,9 @@ APP_DATA=(
   --include-data-files=inference.py=inference.py
   --include-data-files=worker.py=worker.py
   --include-data-files=version.py=version.py
-  --include-data-dir=lang=lang
+  --include-data-files=lang/__init__.py=lang/__init__.py
+  --include-data-files=lang/language_manager.py=lang/language_manager.py
+  --include-data-files=lang/translations.py=lang/translations.py
   --include-data-dir=assets=assets
   --include-data-dir=.streamlit=.streamlit
 )

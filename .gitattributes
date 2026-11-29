@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Gli script di build POSIX devono sempre avere fine riga LF
+*.sh text eol=lf

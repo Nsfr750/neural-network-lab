@@ -2,14 +2,25 @@
 REM ============================================================
 REM Compilazione standalone di Neural Network Lab con Nuitka (Windows)
 REM Produce INST\dist\windows\launcher.dist\ con neural-lab.exe
-REM Prerequisiti: pip install nuitka ordered-set zstandard
-REM               (Nuitka scarica MSVC/gcc dipendenze al primo uso)
+REM Usa la .venv del progetto (stessa di run_local.bat).
+REM Nuitka e le sue dipendenze vengono installate automaticamente.
 REM ============================================================
 setlocal EnableDelayedExpansion
+chcp 65001 >nul
 cd /d "%~dp0.."
 
+REM Python dell'ambiente virtuale del progetto
+set PY=.venv\Scripts\python.exe
+if not exist "%PY%" (
+  echo ERRORE: .venv non trovata. Esegui prima run_local.bat per crearla.
+  exit /b 1
+)
+
+REM Nuitka e dipendenze, se mancanti
+%PY% -m nuitka --version >nul 2>&1 || %PY% -m pip install nuitka ordered-set zstandard
+
 REM Versione e metadati da version.py / convenzioni progetto
-for /f %%v in ('python -c "from version import VERSION; print(VERSION)"') do set VERSION=%%v
+for /f %%v in ('%PY% -c "from version import VERSION; print(VERSION)"') do set VERSION=%%v
 set PRODUCT=Neural Network Lab
 set COMPANY=Tuxxle
 set COPYRIGHT=© Copyright 2024-2026 Tuxxle - All rights reserved.
@@ -24,7 +35,9 @@ set APP_DATA=--include-data-files=app.py=app.py^
  --include-data-files=inference.py=inference.py^
  --include-data-files=worker.py=worker.py^
  --include-data-files=version.py=version.py^
- --include-data-dir=lang=lang^
+ --include-data-files=lang/__init__.py=lang/__init__.py^
+ --include-data-files=lang/language_manager.py=lang/language_manager.py^
+ --include-data-files=lang/translations.py=lang/translations.py^
  --include-data-dir=assets=assets^
  --include-data-dir=.streamlit=.streamlit
 
@@ -32,7 +45,7 @@ REM Icona Windows: serve un .ico (Nuitka non accetta .png).
 REM Per abilitarla: converti assets\icon.png in assets\icon.ico e togli REM.
 REM set ICON=--windows-icon-from-ico=assets\icon.ico
 
-python -m nuitka ^
+%PY% -m nuitka ^
  --standalone ^
  --assume-yes-for-downloads ^
  --show-progress ^

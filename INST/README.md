@@ -25,18 +25,21 @@ INST/dist/<os>/launcher.dist/
 
 ## Prerequisiti
 
-- Python 3.11+ nell'ambiente usato per la build (la `.venv` del progetto va
-  bene)
-- Dipendenze Nuitka:
-
-```bash
-pip install nuitka ordered-set zstandard
-```
-
-- **Windows**: Nuitka scarica automaticamente un compilatore C (gcc/minGW) o
-  usa MSVC se installato (`--assume-yes-for-downloads` è già impostato)
+- La `.venv` del progetto deve esistere (gli script la usano
+  automaticamente: `.venv\Scripts\python.exe` su Windows,
+  `.venv/bin/python` su Linux/macOS). Se manca, eseguire prima
+  `run_local.bat` che la crea e installa le dipendenze
+- `nuitka`, `ordered-set` e `zstandard` vengono installati
+  automaticamente nella `.venv` al primo avvio degli script
+- **Windows**: Nuitka scarica automaticamente un compilatore C (gcc/minGW)
+  o usa MSVC se installato (`--assume-yes-for-downloads` è già impostato)
 - **Linux**: `gcc` o `clang` installati; `patchelf` per `--onefile`
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
+
+> **Attenzione**: la compilazione deve avvenire con lo stesso Python che
+> contiene le dipendenze dell'app (la `.venv`). Invocare `python -m
+> nuitka` con il Python di sistema fallisce con "failed to locate
+> package 'streamlit'" perché i pacchetti non sono visibili.
 
 ## Compilazione
 
@@ -83,3 +86,9 @@ browser si apre su `http://127.0.0.1:8501`.
   temporanea multi-GB).
 - `INST/clean_pycache.py` è una utility preesistente per ripulire
   `__pycache__`/`*.pyc` prima del packaging.
+- **Fine riga degli `.sh`**: i file `compile_linux.sh` e
+  `compile_macos.sh` devono avere terminazioni LF — con CRLF bash
+  fallisce (`bad interpreter` / `\r: command not found`). La regola
+  `*.sh text eol=lf` in `.gitattributes` li preserva al checkout; se si
+  edita su Windows con un editor che salva CRLF, riconvertire con
+  `sed -i 's/\r$//' INST/*.sh` oppure `dos2unix`.
