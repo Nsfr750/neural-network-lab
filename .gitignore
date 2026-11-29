@@ -182,3 +182,4 @@ data/*.db-shm
 data/datasets/
 data/checkpoints/
 !data/.gitkeep
+nuitka-crash-report.xml
